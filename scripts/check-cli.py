@@ -47,6 +47,14 @@ def reload_test(project, cli):
             env={**os.environ, "VENA_PORT": "invalid"})
         try:
             wait_for(process, logs, lambda: health(port) == expected)
+            for path in ("/", "/docs", "/docs.js", "/styles.css", "/openapi.json"):
+                client = HTTPConnection("127.0.0.1", port, timeout=3)
+                try:
+                    client.request("GET", path)
+                    response = client.getresponse()
+                    assert response.status == 200 and response.read(), path
+                finally:
+                    client.close()
             source.write_text(original + "\nfn unfinished(\n")
             wait_for(process, logs, lambda: "keeping the running server" in logs.read_text())
             assert health(port) == expected
@@ -75,6 +83,11 @@ def main():
         assert routes == "public GET /v1/health -> health (200)\n", routes
         server = project / ".blood" / "server"
         assert subprocess.check_output([server, "--routes"], text=True) == routes
+        doc = json.loads(subprocess.check_output([cli, "openapi"], cwd=project, timeout=180))
+        assert doc["openapi"] == "3.1.0"
+        assert doc["paths"]["/v1/health"]["get"]["operationId"] == "health"
+        assert "securitySchemes" not in doc["components"]
+        assert doc["components"]["schemas"]["Health"]["required"] == ["service", "status"]
         reload_test(project, cli)
     print("Vena CLI passed — scaffold, checks, build, routes, live reload, recovery and shutdown")
 

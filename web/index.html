@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Vena — An API framework for Blood</title>
+  <meta name="description" content="Build typed APIs in Blood. Try a live request, explore generated OpenAPI docs and start a Vena project.">
+  <link rel="icon" href="/mark.svg">
+  <link rel="preload" href="/inter.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/site.css">
+  <script defer src="/art.js"></script>
+  <script defer src="/site.js"></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="mast wrap">
+    <a class="brand" href="/" aria-label="Vena home"><img src="/mark.svg" alt="" width="39" height="36">Vena</a>
+    <nav id="links" aria-label="Main"><a href="#framework">Framework</a><a href="#start">Quickstart</a><a href="/docs">API reference</a></nav>
+    <a class="language" href="https://blood-lang.org/" target="_blank" rel="noopener">Blood language <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 16 16 4M5 4h11v11"/></svg></a>
+    <button class="menu" aria-label="Toggle navigation" aria-controls="links" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 7h20M2 17h20"/></svg></button>
+  </header>
+  <main id="main">
+    <section class="hero wrap">
+      <div class="lead">
+        <div class="release"><span>v0.1.0</span> Experimental release</div>
+        <h1>Build APIs<br>in <em>Blood.</em></h1>
+        <p>A typed API framework for Blood. Define routes, access rules, and validation in one place.</p>
+        <div class="actions">
+          <a class="button primary" href="#start">Get started <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2 10h15m-6-6 6 6-6 6"/></svg></a>
+          <a class="button" href="/docs"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2 3.5q4-1.6 8 1.2 4-2.8 8-1.2v13q-4-1.6-8 1-4-2.6-8-1zm8 1.2v12.8"/></svg>Explore docs</a>
+        </div>
+      </div>
+      <div class="art" aria-hidden="true"><canvas id="ribbon" width="1500" height="1300"></canvas></div>
+    </section>
+    <section class="lab wrap" aria-label="Interactive feature flag example">
+      <div class="editor">
+        <div class="bar"><span class="filename"><img src="/mark.svg" alt="" width="18" height="17">main.blood</span>
+          <button class="copy" data-copy="code" aria-label="Copy Blood code"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 4a1 1 0 0 0-1-1H5a2 2 0 0 0-2 2v7a1 1 0 0 0 1 1"/></svg></button>
+        </div>
+        <pre tabindex="0"><code id="code"><span><i>@derive</i>(http.Api, vena.Access)</span>
+<span><i>@http.api</i>(prefix: <b>"/v1"</b>)</span>
+<span><strong>pub service</strong> <u>Flags</u> {</span>
+<span>    <i>@http.get</i>(path: <b>"/flags/{key}"</b>, public: <strong>true</strong>)</span>
+<span>    <strong>fn</strong> <u>read</u>(key: <strong>str</strong>) -> <u>Flag</u></span>
+<span>        <strong>fails</strong> { std.NotFound, http.Answered }</span>
+<span>}</span></code></pre>
+      </div>
+      <div class="preview">
+        <div class="bar"><span class="live"><i></i>Live preview</span><a href="/docs#read" aria-label="Open endpoint in API reference"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 16 16 4M5 4h11v11"/></svg></a></div>
+        <div class="request"><div class="endpoint"><b>GET</b> /v1/flags/beta</div><button id="run"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M6 4v12l10-6Z"/></svg>Run</button></div>
+        <div class="status" role="status"><span id="status">Loading</span><span id="elapsed"></span></div>
+        <pre id="result" tabindex="0"></pre>
+      </div>
+    </section>
+    <section id="framework" class="wrap features">
+      <div class="eyebrow">The framework</div>
+      <h2>One service, <em>one contract.</em></h2>
+      <div class="columns">
+        <article><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M9 5H3v22h6m14 0h6V5h-6M10 16l4 4 9-10"/></svg><h3>Typed by default</h3><p>Declare a Blood service and generate a router, a typed client, and an OpenAPI 3.1 document from its signatures.</p></article>
+        <article><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M16 3 4 8v7c0 7 6 12 12 15 6-3 12-8 12-15V8ZM16 13v6"/><circle cx="16" cy="12" r="2"/></svg><h3>Explicit access</h3><p>Mark each route public or give it a scope. Forget either declaration and the compiler points you to the operation.</p></article>
+        <article><svg viewBox="0 0 32 32" aria-hidden="true"><ellipse cx="16" cy="8" rx="12" ry="5"/><path d="M4 8v16c0 7 24 7 24 0V8M4 16c0 7 24 7 24 0"/></svg><h3>PostgreSQL support</h3><p>Compose parameterized queries, apply versioned migrations, and keep related writes together in a transaction.</p></article>
+      </div>
+    </section>
+    <section class="start wrap" id="start">
+      <div><div class="eyebrow">Quickstart</div><h2>Start <em>building.</em></h2>
+        <p>From the Vena checkout, use <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.22">Blood 0.0.22</a> and Python 3.9+ on macOS or Linux. The example starts a second server on port 9000.</p>
+        <p>Open <code>/v1/health</code> on port 9000. Edit <code>app/main.blood</code> to trigger a rebuild.</p>
+      </div>
+      <div class="terminal">
+        <div class="bar">Terminal<button class="copy" data-copy="commands" aria-label="Copy terminal commands"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 4a1 1 0 0 0-1-1H5a2 2 0 0 0-2 2v7a1 1 0 0 0 1 1"/></svg></button></div>
+        <pre tabindex="0"><code id="commands"><span>export PATH="$PWD/.blood/toolchain/bin:$PATH"</span>
+<span>./bin/vena new ../books-api</span>
+<span>cd ../books-api</span>
+<span>./bin/vena dev --port 9000</span></code></pre>
+      </div>
+    </section>
+  </main>
+  <footer class="wrap"><a class="brand" href="/"><img src="/mark.svg" alt="" width="30" height="29">Vena</a><span>Experimental · Local development only</span><a href="/docs">API reference</a><a href="/openapi.json">OpenAPI JSON</a></footer>
+  <div id="notice" role="status"></div>
+</body>
+</html>

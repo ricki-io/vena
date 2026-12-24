@@ -1,0 +1,98 @@
+namespace vena
+
+/// A wire model registered with the OpenAPI renderer.
+pub struct Model { pub name: str, pub fields: Vec<ModelField> }
+pub struct ModelField {
+    pub name: str,
+    pub kind: str,
+    pub required: bool,
+    pub description: str,
+    pub bounds: Vec<(str, i64)> = [],
+}
+
+@deriver(derive_schema, outputs: ["fn {T}.schema"], uses: [Model, ModelField])
+pub trait Schema {}
+
+priv fn field_kind(s: std.meta.Schema, ty: std.meta.Ty) -> str {
+    if std.meta.instance_item(s, ty, "std.Vec") is .Some(elem) {
+        return "Vec<${field_kind(s, elem)}>"
+    }
+    if std.meta.instance_item(s, ty, "std.Option") is .Some(elem) {
+        return "Option<${field_kind(s, elem)}>"
+    }
+    match s.types[ty.id] {
+        .Str => "str",
+        .Bool => "bool",
+        .Scalar { kind } => match kind {
+            .Bool => "bool",
+            .F16 | .F32 | .F64 => "f64",
+            _ => "i64",
+        },
+        .Named { def, .. } => std.meta.def_info(s, def).name.clone(),
+        _ => "_",
+    }
+}
+
+priv fn schema_plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused } {
+    let info = std.meta.def_info(s, s.target)
+    let std.meta.DefShape.Struct { linear: false, fields } = info.shape else {
+        fail invalid("", "vena.Schema requires a non-linear struct")
+    }
+    let model = std.meta.declared_use(s, "vena.Model")?
+    let field = std.meta.declared_use(s, "vena.ModelField")?
+    let b = std.meta.builder(s)
+    let items: Vec<std.meta.ListItem> = []
+    for f in fields {
+        let name = std.meta.str_lit(mut b, f.name)
+        let kind = std.meta.str_lit(mut b, field_kind(s, f.ty))
+        let required = std.meta.bool_lit(mut b, f.default is .Required &&
+            std.meta.instance_item(s, f.ty, "std.Option") is .None)
+        let doc = std.meta.str_lit(mut b, f.doc)
+        let expr = std.meta.push_expr(mut b, .StructInit {
+            ty: field, type_args: [], fields: [
+                std.meta.FieldInit { name: "name", value: name },
+                std.meta.FieldInit { name: "kind", value: kind },
+                std.meta.FieldInit { name: "required", value: required },
+                std.meta.FieldInit { name: "description", value: doc },
+            ],
+        })
+        items.push(.Value { expr })
+    }
+    let list = std.meta.push_expr(mut b, .List { items, clause: .None })
+    let label = std.meta.str_lit(mut b, info.name)
+    let body = std.meta.push_expr(mut b, .StructInit {
+        ty: model, type_args: [], fields: [
+            std.meta.FieldInit { name: "name", value: label },
+            std.meta.FieldInit { name: "fields", value: list },
+        ],
+    })
+    let ty = std.meta.push_ty(mut b, .Named { def: model, args: [] })
+    let item = std.meta.Item.Fn {
+        name: "${info.name}.schema", params: [], return_type: ty, needs: [], overflow: .Default, body,
+    }
+    std.meta.DerivePlan.Items { types: b.types, pats: b.pats, exprs: b.exprs, items: [item] }
+}
+
+pub fn derive_schema(s: std.meta.Schema) -> std.meta.DerivePlan {
+    try { schema_plan(s)? } catch {
+        std.meta.Refused { field, reason } => .Refuse { field, reason }
+    }
+}
+
+/// Add the same required flags and numeric limits enforced by vena.Validate.
+pub fn validated<T: Validate>(move model: Model) -> Model {
+    Validate.describe<T>(mut model)
+    model
+}
+
+pub fn describe_rule(mut model: Model, name: str, keyword: str, value: i64) {
+    for i: u64 in 0u64..model.fields.len() {
+        if model.fields[i].name != name { continue }
+        if keyword == "required" {
+            model.fields[i].required = true
+        } else {
+            model.fields[i].bounds.push((keyword.clone(), value))
+        }
+        return
+    }
+}

@@ -1,6 +1,6 @@
 namespace app
 
-@derive(std.Json)
+@derive(std.Json, vena.Schema)
 pub struct Health { service: str, status: str }
 
 @derive(http.Api, vena.Access)
@@ -22,15 +22,24 @@ layer Deny: vena.Authorizer {
 
 bundle App = { Handlers, Api.App, Deny, Api.Policy }
 
+fn specification() -> str {
+    let models = [Health.schema()]
+    vena.openapi(Api.contract(), "0.1.0", models, |name: str| -> str { Api.scope(name) })
+}
+
 pub fn main() needs { std.sys.Env } fails { vena.InvalidPort, std.sys.IoError, http.RouteConflict } {
     let args = std.os.args()
+    if args.len() == 1 && args[0] == "--openapi" {
+        provide { std.sys.Host } { std.sys.Stdio.write_out(specification())? }
+        return
+    }
     provide { std.sys.Host } {
         if args.len() == 1 && args[0] == "--routes" {
             std.sys.Stdio.write_out(vena.inventory(Api.contract()))?
             return
         }
         let port = vena.server_port(std.sys.Env.var_bytes("VENA_PORT"))?
-        provide { App, vena.Guard(Api.contract()), vena.Problems } {
+        provide { App, vena.Guard(Api.contract()), vena.Reference(specification(), false), vena.Problems } {
             std.sys.Stdio.eprintln("http://127.0.0.1:$port/v1/health")
             let options = http.ServeOptions { config: http.Config { max_body: 16 * 1024 } }
             http.serve_with(port, options, { _ => .Continue })?

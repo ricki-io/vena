@@ -1,0 +1,52 @@
+namespace demo
+
+test "the spec groups verbs and documents generated access rules" {
+    let doc = std.json.Value.parse(specification())?
+    assert doc.get("openapi")?.as_str() == .Some("3.1.0")
+    let paths = doc.get("paths")?
+    assert paths.len() == 4
+    let flag = paths.get("/v1/flags/{key}")?
+    let read = flag.get("get")?
+    assert (try read.get("security")) is .Err(_)
+    assert read.get("parameters")?.at(0)?.get("required")?.as_bool() == .Some(true)
+    let update = flag.get("put")?
+    assert update.get("security")?.len() == 2
+    assert update.get("x-vena-scope")?.as_str() == .Some("flags.write")
+    assert update.get("requestBody")?.get("content")?.get("application/json")?.get("schema")?.get("$$ref")?.as_str() == .Some("#/components/schemas/Change")
+    assert update.get("responses")?.get("401")?.get("description")?.as_str() == .Some("Authentication required")
+    assert paths.get("/v1/me")?.get("get")?.get("x-vena-scope")?.as_str() == .Some("identity.read")
+}
+
+test "rollout schema follows validation bounds and required option semantics" {
+    let doc = std.json.Value.parse(specification())?
+    let rollout = doc.get("components")?.get("schemas")?.get("Rollout")?
+    assert std.json.encode(rollout.get("required")?) == "[\"audience\",\"percent\"]"
+    let properties = rollout.get("properties")?
+    assert std.json.encode(properties.get("audience")?.get("maxLength")?) == "40"
+    let percent = properties.get("percent")?
+    assert percent.get("type")?.as_str() == .Some("integer")
+    assert std.json.encode(percent.get("minimum")?) == "1"
+    assert std.json.encode(percent.get("maximum")?) == "100"
+}
+
+test "response lists link their registered item schema" {
+    let doc = std.json.Value.parse(specification())?
+    let history = doc.get("paths")?.get("/v1/flags/{key}/history")?.get("get")?
+    let response = history.get("responses")?.get("200")?.get("content")?.get("application/json")?
+    let shape = response.get("schema")?
+    assert shape.get("type")?.as_str() == .Some("array")
+    assert shape.get("items")?.get("$$ref")?.as_str() == .Some("#/components/schemas/Flag")
+}
+
+test "reference routes do not bypass the guard on a claimed path" {
+    provide {
+        Demo, std.sys.MemFs, std.sys.Clock.Fixed, vena.ApiKeys(test_keys()?), vena.Scoped(test_quota()?),
+        vena.Guard(Flags.contract()), vena.Reference(specification(), true), Responses,
+    } {
+        let response = http.call_req(http.TestReq.get("/openapi.json"))
+        assert response.status == 200 && response.body_text()? == specification()
+        assert http.call_req(http.TestReq.get("/v1/me")).status == 401
+        assert http.call_req(http.TestReq.get("/web/index.html")).status == 404
+        assert http.call_req(http.TestReq.put("/openapi.json")).status == 404
+    }
+}

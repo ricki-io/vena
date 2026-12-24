@@ -40,6 +40,9 @@ def scaffold(path):
         for source in (HOME / "vena").glob("*.blood"):
             if not source.name.endswith("_tests.blood"):
                 shutil.copyfile(source, path / "vena" / source.name)
+        (path / "web").mkdir()
+        for asset in ("docs.html", "docs.js", "styles.css", "inter.woff2", "Inter-LICENSE.txt", "mark.svg"):
+            shutil.copyfile(HOME / "web" / asset, path / "web" / asset)
         (path / "bin").mkdir()
         shutil.copy(CLI, path / "bin" / "vena")
         (path / ".gitignore").write_text(".blood/\n")
@@ -169,6 +172,7 @@ def main():
     commands.add_parser("check", help="check the Blood workspace")
     commands.add_parser("test", help="run the Blood test suite")
     commands.add_parser("routes", help="print the compiled route inventory")
+    commands.add_parser("openapi", help="print the OpenAPI 3.1 document as JSON")
     build = commands.add_parser("build", help="build .blood/server")
     build.add_argument("--release", action="store_true", help="enable release optimizations")
     dev = commands.add_parser("dev", help="serve locally and rebuild on edits")
@@ -188,11 +192,11 @@ def main():
         return status
     if args.command in ("test", "check"):
         return run(root, blood, args.command)
-    if args.command == "routes":
+    if args.command in ("routes", "openapi"):
         with tempfile.TemporaryDirectory(dir=root / ".blood", prefix="routes-") as tmp:
             binary = Path(tmp) / "server"
             status = run(root, blood, "build", entry, "--dev", "-o", binary, output=sys.stderr)
-            return status or run(root, binary, "--routes")
+            return status or run(root, binary, "--" + args.command)
     profile = "--release" if args.release else "--dev"
     return run(root, blood, "build", entry, profile, "-o", root / ".blood" / "server")
 

@@ -1,0 +1,166 @@
+namespace vena
+
+// Build the document as JSON values. Names, descriptions and scopes are data.
+priv fn string_value(text: str) -> std.json.Value { .Str { value: text.clone() } }
+
+priv fn object(entries: [(str, std.json.Value)]) -> std.json.Value {
+    let o = std.json.object()
+    for entry in entries { o.push(entry.0, entry.1) }
+    o.finish()
+}
+
+priv fn typed(kind: str) -> std.json.Value {
+    object([("type", string_value(kind))])
+}
+
+priv fn wire_schema(name: str, models: [Model]) -> std.json.Value {
+    match name {
+        "str" => return typed("string"),
+        "bool" => return typed("boolean"),
+        "i8" | "i16" | "i32" | "i64" | "u8" | "u16" | "u32" | "u64" => return typed("integer"),
+        "f16" | "f32" | "f64" => return typed("number"),
+        _ => ()
+    }
+    if std.text.starts_with(name, "Vec<") && std.text.ends_with(name, ">") {
+        let inner = name[4..name.len() - 1]
+        return object([("type", string_value("array")), ("items", wire_schema(inner, models))])
+    }
+    if std.text.starts_with(name, "Option<") && std.text.ends_with(name, ">") {
+        let inner = name[7..name.len() - 1]
+        let options = std.buf.one(wire_schema(inner, models))
+        options.push(typed("null"))
+        return object([("anyOf", std.json.Value.List { items: options })])
+    }
+    for model in models {
+        if model.name == name {
+            return object([("$$ref", string_value("#/components/schemas/$name"))])
+        }
+    }
+    // Preserve an unregistered type's name without emitting a broken reference.
+    object([("title", string_value(name))])
+}
+
+priv fn model_schema(model: Model, models: [Model]) -> std.json.Value {
+    let result = std.json.object()
+    result.push("type", string_value("object"))
+    let props = std.json.object()
+    let required = std.buf.new<std.json.Value>()
+    for f in model.fields {
+        let kind = if f.required && std.text.starts_with(f.kind, "Option<") {
+            f.kind[7..f.kind.len() - 1].clone()
+        } else { f.kind.clone() }
+        let shape = wire_schema(kind, models)
+        let property = std.json.object()
+        if shape is .Object { keys, values } {
+            for i: u64 in 0u64..keys.len() { property.push(keys[i], values[i]) }
+        }
+        if f.description.len() > 0 { property.push("description", string_value(f.description)) }
+        for bound in f.bounds { property.push(bound.0, std.json.Value.from_i64(bound.1)) }
+        props.push(f.name, property.finish())
+        if f.required { required.push(string_value(f.name)) }
+    }
+    result.push("properties", props.finish())
+    if required.len() > 0 { result.push("required", .List { items: required }) }
+    result.finish()
+}
+
+priv fn media(content_type: str, schema: std.json.Value) -> std.json.Value {
+    object([(content_type.clone(), object([("schema", schema.clone())]))])
+}
+
+priv fn problem(description: str) -> std.json.Value {
+    object([("description", string_value(description)),
+        ("content", media("application/problem+json", typed("object")))])
+}
+
+priv fn operation(ep: http.EndpointContract, scope: str, models: [Model]) -> std.json.Value {
+    let op = std.json.object()
+    op.push("operationId", string_value(ep.operation))
+    if ep.summary.len() > 0 { op.push("summary", string_value(ep.summary)) }
+    let params = std.buf.new<std.json.Value>()
+    let has_body = false
+    for p in ep.params {
+        let schema = wire_schema(p.type_name, models)
+        let location = match p.location {
+            .Path => "path", .Query => "query", .Header => "header", .Cookie => "cookie",
+            .Body => "application/json", .Form => "application/x-www-form-urlencoded",
+            .RawBody => "application/octet-stream",
+        }
+        if p.location is .Body || p.location is .Form || p.location is .RawBody {
+            if !has_body {
+                op.push("requestBody", object([("required", std.json.Value.Bool { value: p.required }),
+                    ("content", media(location, schema))]))
+            }
+            has_body = true
+        } else {
+            params.push(object([("name", string_value(p.wire_name)), ("in", string_value(location)),
+                ("required", std.json.Value.Bool { value: p.required || p.location is .Path }),
+                ("schema", schema)]))
+        }
+    }
+    if params.len() > 0 { op.push("parameters", .List { items: params }) }
+
+    let responses = std.json.object()
+    let success = std.json.object()
+    success.push("description", string_value(http.reason(ep.status)))
+    if ep.status != 204 && ep.response_type != "()" && ep.response_type != "" {
+        let content_type = if ep.response_type == "str" { "text/plain" } else { "application/json" }
+        success.push("content", media(content_type, wire_schema(ep.response_type, models)))
+    }
+    responses.push("${ep.status}", success.finish())
+    if !ep.is_public {
+        let empty = std.json.Value.List { items: std.buf.new<std.json.Value>() }
+        let security = std.buf.one(object([("bearer", empty.clone())]))
+        security.push(object([("apiKey", empty)]))
+        op.push("security", .List { items: security })
+        if scope.len() > 0 { op.push("x-vena-scope", string_value(scope)) }
+        responses.push("401", problem("Authentication required"))
+        responses.push("403", problem("Insufficient scope"))
+        responses.push("429", problem("Rate limit exceeded"))
+        responses.push("503", problem("Authorization unavailable"))
+    }
+    for error in ep.errors {
+        if error == "NotFound" { responses.push("404", problem("Not found")) }
+    }
+    if has_body { responses.push("413", problem("Body too large")) }
+    if ep.params.len() > 0 { responses.push("422", problem("Invalid input")) }
+    responses.push("500", problem("Internal server error"))
+    op.push("responses", responses.finish())
+    op.finish()
+}
+
+/// Render one service using its compiled contract and derived scope lookup.
+@inline
+pub fn openapi(contract: http.ApiContract, version: str, models: [Model],
+    lookup: |str| -> str from { lookup }) -> str {
+    let paths = std.json.object()
+    let seen = Set.new<str>()
+    let secured = false
+    for first in contract.endpoints {
+        if !seen.insert(first.path.clone()) { continue }
+        let methods = std.json.object()
+        for ep in contract.endpoints {
+            if ep.path != first.path { continue }
+            let method = std.text.lower(http.method_name(ep.method))
+            let key = if method == "connect" || method == "query" { "x-$method" } else { method.clone() }
+            if !ep.is_public { secured = true }
+            methods.push(key, operation(ep, lookup(ep.operation), models))
+        }
+        paths.push(first.path, methods.finish())
+    }
+
+    let components = std.json.object()
+    if secured {
+        let bearer = object([("type", string_value("http")), ("scheme", string_value("bearer"))])
+        let key = object([("type", string_value("apiKey")), ("in", string_value("header")),
+            ("name", string_value("X-API-Key"))])
+        components.push("securitySchemes", object([("bearer", bearer), ("apiKey", key)]))
+    }
+    let schemas = std.json.object()
+    for model in models { schemas.push(model.name, model_schema(model, models)) }
+    components.push("schemas", schemas.finish())
+    let title = if contract.summary.len() > 0 { contract.summary.clone() } else { contract.name.clone() }
+    let info = object([("title", string_value(title)), ("version", string_value(version))])
+    std.json.encode(object([("openapi", string_value("3.1.0")), ("info", info),
+        ("paths", paths.finish()), ("components", components.finish())]))
+}

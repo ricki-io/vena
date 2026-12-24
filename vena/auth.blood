@@ -1,7 +1,7 @@
 namespace vena
 
 /// A principal, never a credential. Scopes are exact, case-sensitive grants.
-@derive(std.Json)
+@derive(std.Json, Schema)
 pub struct Identity {
     pub subject: str,
     pub scopes: Vec<str> = [],

@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>API reference · Vena</title>
+  <link rel="icon" href="/mark.svg">
+  <link rel="stylesheet" href="/styles.css">
+  <script defer src="/docs.js"></script>
+</head>
+<body class="reference">
+  <a class="skip" href="#endpoint">Skip to endpoint</a>
+  <header class="doc-head">
+    <a class="brand" href="/" aria-label="Vena home"><img src="/mark.svg" width="32" height="32" alt="">Vena</a>
+    <span>API reference</span>
+    <a class="button" href="/openapi.json" download="openapi.json"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2v10m-4-4 4 4 4-4M3 13v4h14v-4"/></svg>OpenAPI JSON</a>
+  </header>
+  <div class="doc-layout">
+    <aside>
+      <h2 id="api">Loading API…</h2>
+      <p id="version"></p>
+      <div class="nav-title">Endpoints</div>
+      <nav aria-label="Endpoints" id="endpoints"></nav>
+      <select id="picker" aria-label="Choose an endpoint"></select>
+    </aside>
+    <main id="endpoint" tabindex="-1">
+      <p role="alert" id="error" hidden></p>
+      <div id="detail" hidden>
+        <div class="eyebrow" id="operation"></div>
+        <h1 id="summary"></h1>
+        <div class="route"><span class="method" id="method"></span><code id="path"></code></div>
+        <div class="panes">
+          <form id="request">
+            <h2>Request</h2>
+            <div id="inputs"></div>
+            <div id="auth" hidden>
+              <label for="token">Credential <code id="scope"></code></label>
+              <div class="credential">
+                <select id="scheme" aria-label="Credential type"><option>Bearer</option><option>X-API-Key</option></select>
+                <input type="password" id="token" autocomplete="off" placeholder="Enter your key" spellcheck="false">
+              </div>
+              <p id="hint" class="help" hidden>With default demo settings use <code>demo-editor</code> for writes or <code>demo-reader</code> for reads.</p>
+            </div>
+            <div id="body" hidden>
+              <label for="payload">Request body <code id="media"></code></label>
+              <textarea rows="7" id="payload" spellcheck="false"></textarea>
+              <div id="fields" class="help"></div>
+            </div>
+            <p id="warning" class="help" hidden></p>
+            <button type="submit" class="button primary" id="send">Send request <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2 10h15m-6-6 6 6-6 6"/></svg></button>
+            <p id="feedback" role="status"></p>
+          </form>
+          <section aria-label="Responses">
+            <h2>Response</h2>
+            <div class="console">
+              <div class="tabs">
+                <button id="schema-tab" aria-pressed="true">Schema</button>
+                <button id="live-tab" aria-pressed="false">Live response</button>
+              </div>
+              <div id="schema-pane">
+                <select aria-label="Response status" id="codes"></select>
+                <pre tabindex="0" id="shape"></pre>
+              </div>
+              <div id="live-pane" hidden>
+                <div id="http-status"></div>
+                <pre tabindex="0" id="output"></pre>
+              </div>
+            </div>
+          </section>
+        </div>
+      </div>
+    </main>
+  </div>
+</body>
+</html>

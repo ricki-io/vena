@@ -2,6 +2,8 @@
 
 **Declare a route once. Review who can call it alongside the contract.** Vena is an experimental Blood 0.0.22 package and a working feature-flag API.
 
+[Run the landing page](#run-the-demo) · [Interactive docs and OpenAPI](docs/openapi.md) · [CLI guide](docs/cli.md)
+
 ## Create an API
 
 Install [Blood 0.0.22](https://github.com/anomalyco/blood/releases/tag/v0.0.22) with its [platform prerequisites](https://github.com/anomalyco/blood#get-started) and Python 3.9 or later. Run these commands from the Vena checkout on macOS or Linux.
@@ -13,7 +15,7 @@ cd ../books-api
 ./bin/vena dev
 ```
 
-Open [the health endpoint](http://127.0.0.1:8080/v1/health). Edit `app/main.blood` and save to rebuild and restart. A failed build keeps the last working server running. Press Ctrl-C to stop.
+Open [the interactive reference](http://127.0.0.1:8080/docs) and send a GET to [the health endpoint](http://127.0.0.1:8080/v1/health). Edit `app/main.blood` and save to rebuild and restart. A failed build keeps the last working server running. Press Ctrl-C to stop.
 
 The starter includes Vena source, a pinned workspace, two HTTP tests and its own CLI. [The CLI guide](docs/cli.md) covers the compiler path, route listing, port selection, builds and reload behavior.
 
@@ -64,6 +66,8 @@ From the framework checkout, inspect the routes and start the development server
 ./bin/vena routes
 ./bin/vena dev
 ```
+
+Open the [Vena landing page](http://127.0.0.1:8080/) to run a live read. The [API reference](http://127.0.0.1:8080/docs) lets you edit requests and inspect real responses. Export the same document without starting a server using `./bin/vena openapi > openapi.json`.
 
 The first dependency fetch uses GitHub. The demo binds to loopback on port 8080 by default. To persist changes across restarts, set `VENA_DATABASE_URL` to a **dedicated local PostgreSQL database** before starting the demo. Startup applies migrations automatically. See [PostgreSQL and the query builder](docs/database.md) for setup, transactions and a disposable integration test.
 

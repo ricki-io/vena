@@ -10,6 +10,7 @@ The demo registers layers from the handler outwards. A request enters the last w
 Blood HTTP parser and router
   → Intercept.before       NoCache lets the request through
   → Problems               wraps the inner response
+  → Reference              serves the public docs and landing page on unmatched reads
   → Guard                  checks the route and invokes Flags.Policy when needed
     → Scoped               authenticates via ApiKeys, checks the scope and charges quota
   → Flags.App              decodes inputs and invokes Handlers
@@ -21,6 +22,8 @@ Blood HTTP parser and router
 For example, an anonymous PUT with malformed JSON gets a 401 challenge. The same request with the editor token gets a 422 validation error. An oversized body can get 413 before either check because the HTTP parser enforces its limit first.
 
 The demo selects a storage layer once at startup. See [database setup](database.md) for migrations, transaction boundaries and the failure behavior of PostgreSQL mode.
+
+[The reference layer](openapi.md) renders the same service contract as the API. Its public files are independent of the protected handlers.
 
 ## Compile-time access declarations
 

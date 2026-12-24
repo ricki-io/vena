@@ -11,9 +11,10 @@ pub struct ValidationAttrs {
 }
 
 /// Generate pure field checks in declaration order. Call vena.validate or vena.errors to run them.
-@deriver(derive_validation, attrs: ValidationAttrs, uses: [check_text, Errors.add])
+@deriver(derive_validation, attrs: ValidationAttrs, uses: [check_text, Errors.add, describe_rule])
 pub trait Validate {
     fn collect(value: Self, mut errors: Errors)
+    fn describe(mut model: Model) {}
 }
 
 priv fn emit_text(mut b: std.meta.Builder, helper: std.meta.Def, f: std.meta.Field,
@@ -62,6 +63,8 @@ priv fn validation_plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.m
     let input = std.meta.param(mut b, 0)
     let out = std.meta.param(mut b, 1)
     let checks: Vec<std.meta.Expr> = []
+    let describe = std.meta.declared_use(s, "vena.describe_rule")?
+    let metadata: Vec<std.meta.Expr> = []
     let names = Set.new<str>()
     for f in fields {
         if f.attrs.len() == 0 { continue }
@@ -102,6 +105,19 @@ priv fn validation_plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.m
             fail invalid(f.name, "required needs str or Option")
         }
         if !required && rules.len() == 0 { fail invalid(f.name, "expected a validation rule") }
+        for pair in [("required", "required"), ("min", "minimum"), ("max", "maximum"),
+                     ("min_len", "minLength"), ("max_len", "maxLength")] {
+            if pair.0 == "required" && !required { continue }
+            if !std.meta.has_attr(f.attrs, pair.0)? { continue }
+            let keyword = std.meta.str_lit(mut b, pair.1)
+            let n = if pair.0 == "required" { 1i64 } else { std.meta.attr_int(f.attrs, pair.0, 0)? }
+            let bound = std.meta.push_expr(mut b, .Int { value: n })
+            let field_name = std.meta.str_lit(mut b, f.name)
+            metadata.push(std.meta.fn_call(mut b, describe, [
+                std.meta.inout_arg(input), std.meta.read_arg(field_name),
+                std.meta.read_arg(keyword), std.meta.read_arg(bound),
+            ]))
+        }
         let present = std.meta.block_stmts(mut b, rules)
         if inner is .Some(_) {
             let std.meta.TyNode.Named { def, .. } = s.types[f.ty.id] else {
@@ -127,7 +143,11 @@ priv fn validation_plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.m
         }
     }
     let body = std.meta.block_stmts(mut b, checks)
-    std.meta.emit(b, [std.meta.ImplFn { name: "collect", overflow: .Default, body }])
+    let notes = std.meta.block_stmts(mut b, metadata)
+    std.meta.emit(b, [
+        std.meta.ImplFn { name: "collect", overflow: .Default, body },
+        std.meta.ImplFn { name: "describe", overflow: .Default, body: notes },
+    ])
 }
 
 pub fn derive_validation(s: std.meta.Schema) -> std.meta.DerivePlan {

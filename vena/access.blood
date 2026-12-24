@@ -11,7 +11,7 @@ pub trait auth {}
 /// Emit a Policy layer for a standalone HTTP service with explicit access rules.
 @deriver(
     derive_access,
-    outputs: ["layer {T}.Policy"],
+    outputs: ["layer {T}.Policy", "fn {T}.scope"],
     uses: [auth, Policy, Authorizer, Decision, http.mount, http.get, http.post,
         http.put, http.patch, http.delete, http.head, http.options, http.query,
         http.connect, http.trace],
@@ -76,11 +76,13 @@ priv fn access_plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.
     let endpoint = std.meta.param(mut b, 0)
     let operation = std.meta.push_expr(mut b, .Field { base: endpoint, field: "operation" })
     let arms: Vec<std.meta.MatchArm> = []
+    let scopes: Vec<std.meta.MatchArm> = []
     for op in ops {
         let scope = route_scope(s, op)? ?? continue
         let pat = std.meta.push_pat(mut b, .Str { value: op.sig.name.clone() })
         let value = std.meta.push_expr(mut b, .Str { value: move scope })
         let request = std.meta.param(mut b, 1)
+        scopes.push(std.meta.arm(mut b, pat, value))
         let call = std.meta.push_expr(mut b, .Call {
             callee: authorizer, type_args: [], has_member: true, member: "authorize",
             args: [std.meta.read_arg(value), std.meta.read_arg(request)],
@@ -98,7 +100,17 @@ priv fn access_plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.
         name: "${name}.Policy", params: [], needs: [need], target: .Some(policy),
         ops: [std.meta.ImplFn { name: "decide", overflow: .Default, body }],
     }
-    std.meta.DerivePlan.Items { types: b.types, pats: b.pats, exprs: b.exprs, items: [layer_item] }
+    // Publish the exact same scope literals as the generated policy.
+    let text = std.meta.push_ty(mut b, .Str)
+    let empty = std.meta.str_lit(mut b, "")
+    scopes.push(std.meta.arm(mut b, other, empty))
+    let scope_body = std.meta.match_expr(mut b, endpoint, scopes)
+    let lookup = std.meta.Item.Fn {
+        name: "$name.scope",
+        params: [std.meta.ParamSig { name: "operation", ty: text, convention: .Read, attrs: [], refined: .None }],
+        return_type: text, needs: [], overflow: .Default, body: scope_body,
+    }
+    std.meta.DerivePlan.Items { types: b.types, pats: b.pats, exprs: b.exprs, items: [layer_item, lookup] }
 }
 
 pub fn derive_access(s: std.meta.Schema) -> std.meta.DerivePlan {

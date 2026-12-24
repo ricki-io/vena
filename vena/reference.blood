@@ -1,0 +1,47 @@
+namespace vena
+
+// Only fixed filenames from this module reach the filesystem.
+priv fn asset(file: str, media_type: str) -> http.Response needs { std.sys.Fs } {
+    let bytes = (try std.sys.Fs.read("web/$file")).ok() ?? return http.Response.status_problem(404)
+    http.Response.bytes(200, move bytes).with_content_type(media_type)
+}
+
+priv fn page(path: [u8], document: str, landing: bool) -> Option<http.Response> needs { std.sys.Fs } {
+    if std.bytes.eq(path, "/openapi.json") {
+        return .Some(http.Response.text(200, document.clone()).with_content_type("application/json"))
+    }
+    if std.bytes.eq(path, "/docs") || std.bytes.eq(path, "/docs/") || (!landing && std.bytes.eq(path, "/")) {
+        return .Some(asset("docs.html", "text/html; charset=utf-8"))
+    }
+    if std.bytes.eq(path, "/docs.js") { return .Some(asset("docs.js", "text/javascript")) }
+    if std.bytes.eq(path, "/styles.css") { return .Some(asset("styles.css", "text/css")) }
+    if std.bytes.eq(path, "/mark.svg") { return .Some(asset("mark.svg", "image/svg+xml")) }
+    if std.bytes.eq(path, "/inter.woff2") { return .Some(asset("inter.woff2", "font/woff2")) }
+    if landing {
+        if std.bytes.eq(path, "/") { return .Some(asset("index.html", "text/html; charset=utf-8")) }
+        if std.bytes.eq(path, "/site.css") { return .Some(asset("site.css", "text/css")) }
+        if std.bytes.eq(path, "/site.js") { return .Some(asset("site.js", "text/javascript")) }
+        if std.bytes.eq(path, "/art.js") { return .Some(asset("art.js", "text/javascript")) }
+        if std.bytes.eq(path, "/instrument.woff2") { return .Some(asset("instrument.woff2", "font/woff2")) }
+    }
+    .None
+}
+
+/// Serve public documentation only on otherwise unmatched reads.
+/// An existing API operation always keeps its own handler and access checks.
+pub layer Reference(move document: str, landing: bool): http.App needs { http.App, std.sys.Fs } {
+    fn routes(mut builder: http.RouterBuilder) fails { http.RouteConflict } {
+        http.App.routes(mut builder)?
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        if req.match_status == 404 && (req.method() is .Get || req.method() is .Head) {
+            if page(req.path(), document, landing) is .Some(response) {
+                return response.clone().with_header("X-Content-Type-Options", "nosniff")
+                    .with_header("Cache-Control", "no-store")
+                    .with_header("Content-Security-Policy", "default-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
+            }
+        }
+        http.App.handle(mut req)
+    }
+}

@@ -1,21 +1,22 @@
 namespace demo
 
-@derive(std.Json, Eq, Show, sql.Row)
+@derive(std.Json, vena.Schema, Eq, Show, sql.Row)
 pub struct Flag { key: str, enabled: bool }
 
-@derive(Copy, std.Json)
+@derive(Copy, std.Json, vena.Schema)
 pub struct Change { enabled: bool }
 
-@derive(std.Json, vena.Validate)
+@derive(std.Json, vena.Schema, vena.Validate)
 pub struct Rollout {
     @vena.Validate(required: true, min_len: 2, max_len: 40)
     audience: str = "",
     @vena.Validate(required: true, min: 1, max: 100)
     percent: Option<i64>,
+    /// Set to true when percent exceeds 50.
     confirmed: bool = false,
 }
 
-@derive(std.Json)
+@derive(std.Json, vena.Schema)
 pub struct Preview { key: str, audience: str, percent: i64 }
 
 // Cross-field rules can add issues to the same report as the generated checks.
@@ -148,22 +149,31 @@ bundle Responses = { vena.Problems, NoCache, vena.Intercept }
 priv const BODY_LIMIT: u64 = 16 * 1024
 
 fn serve(move ring: vena.Keyring, port: u16) needs {
-    Storage, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio,
+    Storage, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio,
 } fails { std.sys.IoError, http.RouteConflict, vena.AuthError } {
     let quota = vena.Quota.per_minute(60, 20)?
     provide {
         Api, vena.ApiKeys(move ring), vena.Scoped(move quota),
-        vena.Guard(Flags.contract()), Responses,
+        vena.Guard(Flags.contract()), vena.Reference(specification(), true), Responses,
     } {
         std.sys.Stdio.eprintln(vena.inventory(Flags.contract()))
-        std.sys.Stdio.eprintln("http://127.0.0.1:$port/v1/flags/beta")
+        std.sys.Stdio.eprintln("http://127.0.0.1:$port/")
         let options = http.ServeOptions { config: http.Config { max_body: BODY_LIMIT } }
         http.serve_with(port, options, { _ => .Continue })?
     }
 }
 
+fn specification() -> str {
+    let models = [Flag.schema(), Change.schema(), vena.validated<Rollout>(Rollout.schema()), Preview.schema(), vena.Identity.schema()]
+    vena.openapi(Flags.contract(), "0.1.0", models, |name: str| -> str { Flags.scope(name) })
+}
+
 pub fn main() needs { std.sys.Env } fails { std.sys.IoError, http.RouteConflict, vena.AuthError, vena.InvalidPort, sql.Error } {
     let args = std.os.args()
+    if args.len() == 1 && args[0] == "--openapi" {
+        provide { std.sys.Host } { std.sys.Stdio.write_out(specification())? }
+        return
+    }
     if args.len() == 1 && args[0] == "--routes" {
         provide { std.sys.Host } { std.sys.Stdio.write_out(vena.inventory(Flags.contract()))? }
         return
