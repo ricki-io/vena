@@ -10,18 +10,18 @@ A flag can be public to read and private to update at exactly the same URL. The 
 pub service Flags {
     /// Read the current value of a flag.
     @http.get(path: "/flags/{key}", public: true)
-    fn read(key: str) -> Flag fails { std.NotFound }
+    fn read(key: str) -> Flag fails { std.NotFound, http.Answered }
 
     /// Set a flag and record changes.
     @http.put(path: "/flags/{key}")
     @http.body(change)
     @vena.auth(scope: "flags.write")
-    fn update(key: str, change: Change) -> Flag fails { std.NotFound }
+    fn update(key: str, change: Change) -> Flag fails { std.NotFound, http.Answered }
 
     /// Read a flag's value history, oldest first.
     @http.get(path: "/flags/{key}/history")
     @vena.auth(scope: "flags.history")
-    fn history(key: str) -> Vec<Flag> fails { std.NotFound }
+    fn history(key: str) -> Vec<Flag> fails { std.NotFound, http.Answered }
 
     /// Check a proposed rollout without changing the flag.
     @http.post(path: "/flags/{key}/preview")
@@ -49,6 +49,8 @@ sh scripts/check.sh
 ```
 
 The check script fetches dependencies, checks the workspace, runs the tests, builds the demo and checks that invalid access and validation rules fail compilation. The first fetch uses GitHub. The workspace pins the compiler and `package.lock` pins the dependencies. The server binds to 127.0.0.1 on port 8080. Stop it with Ctrl-C.
+
+By default, the demo keeps flags in memory. To persist changes, set `VENA_DATABASE_URL` to a **dedicated local PostgreSQL database** before starting the demo. Startup applies migrations automatically. See [PostgreSQL and the query builder](docs/database.md) for setup, transactions and a disposable integration test.
 
 In another terminal, try a public read, a denied write, a successful write and a history query.
 
@@ -95,7 +97,8 @@ This returns 422 with separate errors for the short audience and missing confirm
 4. Derive `vena.Validate` for request types and call `vena.validate(input)?` or `vena.errors(input)` in the handler before changing state.
 
 ```blood
-bundle Demo = { Memory, Flags.App, Flags.Policy }
+bundle Api = { Handlers, Flags.App, Flags.Policy }
+bundle Demo = { Memory, Api }
 bundle Responses = { vena.Problems, NoCache, vena.Intercept }
 
 pub fn main() needs { std.sys.Env } fails { std.sys.IoError, http.RouteConflict, vena.AuthError } {
@@ -117,4 +120,4 @@ The [full demo](demo/main.blood) also sets a 16 KiB request body limit. The [int
 
 ## Local development only
 
-When both `VENA_READER_KEY` and `VENA_EDITOR_KEY` are absent, the demo accepts public test tokens. The demo uses loopback HTTP and stores unbounded history in memory. [Blood is pre-alpha](https://blood-lang.org/) and its TLS and cryptography are unaudited. Vena currently supports standalone services. Keep the generated app, policy and contract together.
+When both `VENA_READER_KEY` and `VENA_EDITOR_KEY` are absent, the demo accepts public test tokens. The demo uses loopback HTTP. History is unbounded in both storage modes. [Blood is pre-alpha](https://blood-lang.org/) and its TLS and cryptography are unaudited. Vena currently supports standalone services. Keep the generated app, policy and contract together.

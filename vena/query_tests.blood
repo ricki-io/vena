@@ -1,0 +1,48 @@
+namespace vena
+
+test "select quotes names and binds filters and limits in statement order" {
+    let key = "a' OR '1'='1"
+    let q = table("flags").limit(2).where_eq("key", key).order_by("key", .Desc)
+        .where_eq("enabled", true).select(["key", "enabled"])
+    let (text, args) = q.build(.Postgres)?
+    assert text == "SELECT \"key\", \"enabled\" FROM \"flags\" WHERE (\"key\" = $$1) AND (\"enabled\" = $$2) ORDER BY \"key\" DESC NULLS LAST LIMIT $$3"
+    assert args.len() == 3 && args[0] == sql.text(key) && args[1] == sql.bool(true) && args[2] == sql.int(2)
+}
+
+test "updates bind the assignments before the filters regardless of call order" {
+    let q = table("flags").where_eq("key", "beta").set("enabled", false).set("key", "new").update()
+    let (text, args) = q.build(.Postgres)?
+    assert text == "UPDATE \"flags\" SET \"enabled\" = $$1, \"key\" = $$2 WHERE \"key\" = $$3"
+    assert args.len() == 3 && args[0] == sql.bool(false) && args[1] == sql.text("new") && args[2] == sql.text("beta")
+}
+
+test "insert and delete retain typed values" {
+    let (insert, values) = table("flags").set("key", "beta").set("enabled", true).insert().build(.Postgres)?
+    assert insert == "INSERT INTO \"flags\" (\"key\", \"enabled\") VALUES ($$1, $$2)"
+    assert values.len() == 2 && values[0] == sql.text("beta") && values[1] == sql.bool(true)
+    let (remove, args) = table("flags").where_eq("key", "beta").delete().build(.Postgres)?
+    assert remove == "DELETE FROM \"flags\" WHERE \"key\" = $$1"
+    assert args.len() == 1 && args[0] == sql.text("beta")
+}
+
+test "unsafe identifiers and incompatible clauses are rejected before execution" {
+    let invalid = [
+        table("x; DELETE FROM flags").select(["key"]),
+        table("flags").select(["*"]),
+        table("flags").order_by("key DESC", .Asc).select(["key"]),
+        table("flags").where_eq("bad key", "x").delete(),
+        table("flags").set("bad key", "x").insert(),
+        table("flags").set("enabled", true).update(),
+        table("flags").delete(),
+        table("flags").where_eq("key", "beta").update(),
+        table("flags").insert(),
+        table("flags").where_eq("key", "beta").set("enabled", true).insert(),
+        table("flags").where_eq("key", "beta").limit(1).delete(),
+        table("flags").where_eq("key", "beta").set("enabled", false).delete(),
+        table("flags").order_by("key", .Asc).where_eq("key", "beta").set("enabled", true).update(),
+        table("flags").select([]),
+        table("flags").limit(-1).select(["key"]),
+        table("flags").set("enabled", false).select(["key"]),
+    ]
+    for q in invalid { assert (try q.build(.Postgres)) is .Err(sql.Error.Usage) }
+}

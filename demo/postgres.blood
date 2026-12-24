@@ -1,0 +1,61 @@
+namespace demo
+
+fn migrations() -> Vec<sql.Migration> {
+    [
+        sql.Migration {
+            version: 1, name: "create_flags",
+            up: "CREATE TABLE flags (key TEXT PRIMARY KEY, enabled BOOLEAN NOT NULL);
+                 CREATE TABLE flag_history (
+                     id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+                     key TEXT NOT NULL REFERENCES flags(key),
+                     enabled BOOLEAN NOT NULL
+                 );
+                 CREATE INDEX flag_history_by_key ON flag_history (key, id);",
+        },
+        sql.Migration {
+            version: 2, name: "seed_beta",
+            up: "INSERT INTO flags (key, enabled) VALUES ('beta', FALSE);
+                 INSERT INTO flag_history (key, enabled) SELECT key, enabled FROM flags WHERE key = 'beta';",
+        },
+    ]
+}
+
+// Keep database diagnostics out of HTTP responses.
+fn from_db<T>(move result: Result<T, sql.Error>) -> T fails { std.NotFound, http.Answered } {
+    if result is .Err(sql.Error.NotFound) { fail std.NotFound {} }
+    result.ok() ?? fail http.Answered { answer: http.Response.status_problem(500) }
+}
+
+fn current(key: str) -> sql.Query {
+    vena.table("flags").where_eq("key", key).select(["key", "enabled"])
+}
+
+fn change_flag(key: str, enabled: bool) -> Flag needs { sql.Db } fails { sql.Error } {
+    sql.tx(|mut tx: sql.Tx| -> Flag {
+        // Serialize transitions for this flag, including concurrent identical PUTs.
+        let previous = tx.query_one<Flag>(sql"${current(key)} FOR UPDATE")?
+        if previous.enabled != enabled {
+            let update = vena.table("flags").where_eq("key", key).set("enabled", enabled).update()
+            let record = vena.table("flag_history").set("key", key).set("enabled", enabled).insert()
+            if tx.exec(update)? != 1 || tx.exec(record)? != 1 { fail sql.Error.Transaction }
+        }
+        Flag { key: key.clone(), enabled }
+    })?
+}
+
+layer Postgres: Storage needs { sql.Db } {
+    fn read(key: str) -> Flag fails { std.NotFound, http.Answered } {
+        from_db(try current(key).query_one<Flag>())?
+    }
+
+    fn update(key: str, change: Change) -> Flag fails { std.NotFound, http.Answered } {
+        from_db(try change_flag(key, change.enabled))?
+    }
+
+    fn history(key: str) -> Vec<Flag> fails { std.NotFound, http.Answered } {
+        let q = vena.table("flag_history").where_eq("key", key).order_by("id", .Asc).select(["key", "enabled"])
+        let rows = from_db(try q.query_as<Flag>())?
+        if rows.len() == 0 { fail std.NotFound {} }
+        rows
+    }
+}

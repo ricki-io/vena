@@ -1,6 +1,6 @@
 namespace demo
 
-@derive(std.Json, Eq, Show)
+@derive(std.Json, Eq, Show, sql.Row)
 pub struct Flag { key: str, enabled: bool }
 
 @derive(Copy, std.Json)
@@ -31,18 +31,18 @@ fn check_confirmation(plan: Rollout, mut issues: vena.Errors) {
 pub service Flags {
     /// Read the current value of a flag.
     @http.get(path: "/flags/{key}", public: true)
-    fn read(key: str) -> Flag fails { std.NotFound }
+    fn read(key: str) -> Flag fails { std.NotFound, http.Answered }
 
     /// Set a flag and record changes.
     @http.put(path: "/flags/{key}")
     @http.body(change)
     @vena.auth(scope: "flags.write")
-    fn update(key: str, change: Change) -> Flag fails { std.NotFound }
+    fn update(key: str, change: Change) -> Flag fails { std.NotFound, http.Answered }
 
     /// Read a flag's value history, oldest first.
     @http.get(path: "/flags/{key}/history")
     @vena.auth(scope: "flags.history")
-    fn history(key: str) -> Vec<Flag> fails { std.NotFound }
+    fn history(key: str) -> Vec<Flag> fails { std.NotFound, http.Answered }
 
     /// Check a proposed rollout without changing the flag.
     @http.post(path: "/flags/{key}/preview")
@@ -76,20 +76,48 @@ fn configured_keys() -> vena.Keyring needs { std.sys.Env } fails { vena.AuthErro
     keys(read_key, edit_key)?
 }
 
-layer Memory: Flags needs { vena.Authenticator } {
+service Storage {
+    fn read(key: str) -> Flag fails { std.NotFound, http.Answered }
+    fn update(key: str, change: Change) -> Flag fails { std.NotFound, http.Answered }
+    fn history(key: str) -> Vec<Flag> fails { std.NotFound, http.Answered }
+}
+
+layer Handlers: Flags needs { vena.Authenticator, Storage } {
+    fn read(key: str) -> Flag fails { std.NotFound, http.Answered } {
+        Storage.read(key)?
+    }
+
+    fn update(key: str, change: Change) -> Flag fails { std.NotFound, http.Answered } {
+        Storage.update(key, change)?
+    }
+
+    fn history(key: str) -> Vec<Flag> fails { std.NotFound, http.Answered } {
+        Storage.history(key)?
+    }
+
     fn me(request: http.Request) -> vena.Identity fails { http.Answered } {
         vena.identity(request)?
     }
 
+    fn preview(key: str, plan: Rollout) -> Preview fails { std.NotFound, http.Answered } {
+        let issues = vena.errors(plan)
+        check_confirmation(plan, mut issues)
+        issues.finish()?
+        let _ = Storage.read(key)?
+        Preview { key: key.clone(), audience: plan.audience.clone(), percent: plan.percent ?? 0 }
+    }
+}
+
+layer Memory: Storage {
     let changes: std.sync.Shared<std.sync.Mutex<Vec<Flag>>> =
         std.sync.Shared.new_mutex<Vec<Flag>>([Flag { key: "beta", enabled: false }])
 
-    fn read(key: str) -> Flag fails { std.NotFound } {
+    fn read(key: str) -> Flag fails { std.NotFound, http.Answered } {
         if key != "beta" { fail std.NotFound {} }
         std.sync.Shared.with_mutex(changes, { entries => entries[entries.len() - 1].clone() })
     }
 
-    fn update(key: str, change: Change) -> Flag fails { std.NotFound } {
+    fn update(key: str, change: Change) -> Flag fails { std.NotFound, http.Answered } {
         if key != "beta" { fail std.NotFound {} }
         std.sync.Shared.with_mutex(changes, { mut entries =>
             let flag = Flag { key: key.clone(), enabled: change.enabled }
@@ -98,15 +126,7 @@ layer Memory: Flags needs { vena.Authenticator } {
         })
     }
 
-    fn preview(key: str, plan: Rollout) -> Preview fails { std.NotFound, http.Answered } {
-        let issues = vena.errors(plan)
-        check_confirmation(plan, mut issues)
-        issues.finish()?
-        if key != "beta" { fail std.NotFound {} }
-        Preview { key: key.clone(), audience: plan.audience.clone(), percent: plan.percent ?? 0 }
-    }
-
-    fn history(key: str) -> Vec<Flag> fails { std.NotFound } {
+    fn history(key: str) -> Vec<Flag> fails { std.NotFound, http.Answered } {
         if key != "beta" { fail std.NotFound {} }
         std.sync.Shared.with_mutex(changes, { entries => entries.clone() })
     }
@@ -121,22 +141,42 @@ layer NoCache: vena.Middleware {
     }
 }
 
-bundle Demo = { Memory, Flags.App, Flags.Policy }
+bundle Api = { Handlers, Flags.App, Flags.Policy }
+bundle Demo = { Memory, Api }
 bundle Responses = { vena.Problems, NoCache, vena.Intercept }
 
 priv const PORT: u16 = 8080
 priv const BODY_LIMIT: u64 = 16 * 1024
 
-pub fn main() needs { std.sys.Env } fails { std.sys.IoError, http.RouteConflict, vena.AuthError } {
-    let ring = configured_keys()?
+fn serve(move ring: vena.Keyring) needs {
+    Storage, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio,
+} fails { std.sys.IoError, http.RouteConflict, vena.AuthError } {
     let quota = vena.Quota.per_minute(60, 20)?
     provide {
-        std.sys.Host, Demo, vena.ApiKeys(move ring), vena.Scoped(move quota),
+        Api, vena.ApiKeys(move ring), vena.Scoped(move quota),
         vena.Guard(Flags.contract()), Responses,
     } {
         std.sys.Stdio.eprintln(vena.inventory(Flags.contract()))
         std.sys.Stdio.eprintln("http://127.0.0.1:$PORT/v1/flags/beta")
         let options = http.ServeOptions { config: http.Config { max_body: BODY_LIMIT } }
         http.serve_with(PORT, options, { _ => .Continue })?
+    }
+}
+
+pub fn main() needs { std.sys.Env } fails { std.sys.IoError, http.RouteConflict, vena.AuthError, sql.Error } {
+    let ring = configured_keys()?
+    provide { std.sys.Host } {
+        if std.sys.Env.var_bytes("VENA_DATABASE_URL") is .Some(bytes) {
+            let url = bytes.to_str() ?? fail sql.Error.Usage
+            let pool = sql.pg.Pool.open_url(url)?
+            defer pool.close()
+            provide { sql.pg.Pooled(pool), Postgres } {
+                let applied = sql.migrate(migrations())?
+                std.sys.Stdio.eprintln("PostgreSQL ready, applied $applied migrations")
+                serve(move ring)?
+            }
+        } else {
+            provide { Memory } { serve(move ring)? }
+        }
     }
 }

@@ -1,0 +1,92 @@
+namespace vena
+
+/// A single-table statement. Finalizers return a composable Blood SQL query.
+/// Invalid combinations fail with Usage at build/execution, like sql.ident.
+pub struct Table {
+    priv name: sql.Query,
+    priv filters: Vec<sql.Query> = [],
+    priv ordering: Vec<sql.Query> = [],
+    priv cap: Option<i64> = .None,
+    priv columns: Vec<sql.Query> = [],
+    priv values: Vec<sql.Query> = [],
+}
+
+pub fn table(name: str) -> Table { Table { name: sql.ident(name) } }
+
+pub fn Table.where_eq<T: sql.ToVal>(move q: Table, column: str, value: T) -> Table {
+    q.filters.push(sql.eq(sql.ident(column), value))
+    q
+}
+
+pub fn Table.order_by(move q: Table, column: str, direction: sql.Dir) -> Table {
+    let col = sql.ident(column)
+    q.ordering.push(match direction {
+        .Asc => sql.asc(col),
+        .Desc => sql.desc(col),
+    })
+    q
+}
+
+pub fn Table.limit(move q: Table, count: i64) -> Table {
+    q.cap = .Some(count)
+    q
+}
+
+pub fn Table.set<T: sql.ToVal>(move q: Table, column: str, value: T) -> Table {
+    q.columns.push(sql.ident(column))
+    q.values.push(sql.bind(value))
+    q
+}
+
+priv fn invalid_statement() -> sql.Query {
+    let b = sql.begin(0, 0)
+    b.record_error(.Usage)
+    b.finish()
+}
+
+pub fn Table.select(q: Table, columns: [str]) -> sql.Query {
+    if columns.len() == 0 || q.columns.len() > 0 { return invalid_statement() }
+    let names: Vec<sql.Query> = []
+    for name in columns { names.push(sql.ident(name)) }
+    let fields = sql.join_queries(names, ", ")
+    let head = sql"SELECT $fields FROM ${q.name}"
+    let filter = sql.where_all(q.filters)
+    let order = sql.order_by(q.ordering)
+    let tail = sql.frag("")
+    if q.cap is .Some(count) {
+        if count < 0 { return invalid_statement() }
+        tail = sql"LIMIT $count"
+    }
+    sql.join_queries([head, filter, order, tail], " ")
+}
+
+priv fn has_read_options(q: Table) -> bool {
+    q.ordering.len() > 0 || q.cap is .Some { .. }
+}
+
+pub fn Table.insert(q: Table) -> sql.Query {
+    if has_read_options(q) || q.filters.len() > 0 || q.columns.len() == 0 {
+        return invalid_statement()
+    }
+    let names = sql.join_queries(q.columns, ", ")
+    let values = sql.join_queries(q.values, ", ")
+    sql"INSERT INTO ${q.name} ($names) VALUES ($values)"
+}
+
+pub fn Table.update(q: Table) -> sql.Query {
+    if has_read_options(q) || q.filters.len() == 0 || q.columns.len() == 0 {
+        return invalid_statement()
+    }
+    let assignments: Vec<sql.Query> = []
+    for i: u64 in 0u64..q.columns.len() {
+        assignments.push(sql"${q.columns[i]} = ${q.values[i]}")
+    }
+    sql"UPDATE ${q.name} ${sql.set_all(assignments)} ${sql.where_all(q.filters)}"
+}
+
+pub fn Table.delete(q: Table) -> sql.Query {
+    if has_read_options(q) || q.filters.len() == 0 || q.columns.len() > 0 {
+        return invalid_statement()
+    }
+    sql"DELETE FROM ${q.name} ${sql.where_all(q.filters)}"
+}

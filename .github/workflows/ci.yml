@@ -21,3 +21,7 @@ jobs:
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
       - name: Check, test and build
         run: sh scripts/check.sh
+      - name: Test PostgreSQL persistence and rollback
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python3 scripts/check-postgres.py
