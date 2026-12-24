@@ -9,8 +9,8 @@
   <link rel="icon" href="/mark.svg">
   <link rel="preload" href="/inter.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/styles.css">
-  <link rel="stylesheet" href="/site.css?v=home2">
-  <script defer src="/art.js"></script>
+  <link rel="stylesheet" href="/site.css?v=ribbon3d">
+  <script defer src="/art.js?v=ribbon3d"></script>
   <script defer src="/site.js?v=docs2"></script>
 </head>
 <body>
@@ -32,7 +32,16 @@
           <a class="button" href="/examples"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2 3.5q4-1.6 8 1.2 4-2.8 8-1.2v13q-4-1.6-8 1-4-2.6-8-1zm8 1.2v12.8"/></svg>View examples</a>
         </div>
       </div>
-      <div class="art" aria-hidden="true"><canvas id="ribbon" width="1500" height="1300"></canvas></div>
+      <div class="art" role="group" aria-label="Interactive Vena logo">
+        <canvas id="ribbon" width="1500" height="1300" tabindex="0" role="img"
+          aria-label="Red V-shaped ribbon in 3D. Drag or use arrow keys to rotate. Press Home to reset."></canvas>
+        <div class="orbit">
+          <button type="button" class="left" aria-label="Rotate left"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m12 5-5 5 5 5"/></svg></button>
+          <span>Drag to rotate</span>
+          <button type="button" class="reset" hidden>Reset view</button>
+          <button type="button" class="right" aria-label="Rotate right"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m8 5 5 5-5 5"/></svg></button>
+        </div>
+      </div>
     </section>
     <section class="lab wrap" aria-label="Starter health check">
       <div class="editor">

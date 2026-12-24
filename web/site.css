@@ -23,8 +23,14 @@ p{font-size:17px;line-height:1.6;letter-spacing:-.023em;color:var(--muted)}
 .lead p{max-width:478px;text-wrap:balance;font-size:clamp(17px,1.33vw,19px);line-height:1.56}
 .actions{gap:13px;margin-top:31px}
 .actions .primary{gap:20px}
-.art{position:absolute;width:58%;height:100%;right:-4%;top:0;display:grid;place-items:center}
-canvas{display:block;width:104%;position:relative;max-height:100%;object-fit:contain;pointer-events:none}
+.art{position:absolute;width:58%;height:100%;right:-4%;top:0;display:grid;place-items:center;grid-template: minmax(0,1fr) 44px / minmax(0,1fr)}
+#ribbon{display:block;width:104%;height:100%;object-fit:contain;cursor:grab;touch-action:pan-y pinch-zoom;user-select:none}
+#ribbon:active{cursor:grabbing}
+#ribbon:focus-visible{outline:2px solid #3374e2;outline-offset:-20px;border-radius:30px}
+.orbit{display:grid;grid-template-columns:44px 100px 44px;align-items:center;text-align:center;color:var(--muted);font-size:13px;font-weight:500;user-select:none;transform:translateY(-15px)}
+.orbit button{height:44px;border-radius:8px;touch-action:manipulation}
+.orbit svg{margin:auto}
+.orbit button:hover,.orbit button:focus-visible{color:#ae1928;background:#f8eaea}
 .lab,.terminal{border-radius:17px;background:#1a1b1e;color:#f4f3f5;box-shadow:0 14px 28px -16px #281d1645,0 2px 3px #16151712;overflow:hidden}
 .lab{display:grid;grid-template-columns:55% minmax(0,1fr)}
 .editor{min-width:0;border-right:1px solid #37373b}
@@ -88,7 +94,8 @@ footer span{margin-right:auto;font-size:13px;color:var(--muted)}
   .wrap{width:89%}.mast nav{display:none;position:absolute;left:0;top:69px;background:var(--paper);box-shadow:0 8px 14px #39222012;border:1px solid var(--line);width:100%;padding:10px 24px;border-radius:10px}
   .mast nav.open{display:grid;gap:0}.language{display:flex;margin-left:auto;font-size:13px}.menu{display:grid;width:44px;height:44px;place-items:center;margin-right:-10px;margin-left:10px}
   .hero{padding:44px 0 0;display:block}.lead{width:100%}h1{font-size:clamp(62px,17vw,86px);margin:20px 0}
-  .art{position:relative;width:100%;height:auto;right:auto;margin:8px 0 16px;aspect-ratio:1.26}.art canvas{width:100%;height:100%;position:absolute}
+  .art{position:relative;width:100%;height:auto;right:auto;margin:8px 0 16px;aspect-ratio:1.08}
+  #ribbon{width:100%}.orbit{transform:translateY(-6px)}
   .actions .primary{gap:10px}.actions .button{flex:1;padding-inline:5px;max-width:170px}
   .lab{border-radius:12px}.lab pre,.terminal pre{font-size:12px}.endpoint{font-size:12px;gap:7px;padding:0 8px}.endpoint b{font-size:11px}#run{padding:0 10px}
   .bar{height:50px}.request{padding-inline:13px}.features,.start{padding:55px 0}.terminal pre{padding-inline:16px}
