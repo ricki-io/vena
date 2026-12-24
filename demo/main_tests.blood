@@ -1,0 +1,103 @@
+namespace demo
+
+priv const PATH: str = "/v1/flags/beta"
+
+test "changing access or adding an endpoint requires reviewing the inventory" {
+    let expected = "public GET /v1/flags/{key} -> read (200)\npolicy PUT /v1/flags/{key} -> update (200)\npolicy GET /v1/flags/{key}/history -> history (200)\n"
+    assert vena.inventory(Flags.contract()) == expected
+}
+
+test "the generated client reads a public flag through the guard" {
+    provide { Memory, Flags.App, DemoPolicy, vena.Guard(Flags.contract()), http.Call.Loopback } {
+        let api = Flags.Client { base: "http://local" }
+        let flag = api.read("beta")?
+        assert flag.key == "beta" && !flag.enabled
+    }
+}
+
+test "a protected write challenges anonymous callers before JSON decoding" {
+    provide { Memory, Flags.App, DemoPolicy, vena.Guard(Flags.contract()) } {
+        let res = http.call_req(http.TestReq.put(PATH).body_json("{"))
+        assert res.status == 401
+        assert res.header("WWW-Authenticate") == .Some("Bearer")
+        assert res.json<http.ProblemDetails>()?.status == .Some(401)
+        assert http.call_req(http.TestReq.put(PATH).bearer("unknown")).status == 401
+    }
+}
+
+test "a reader may see history but cannot modify the flag" {
+    provide { Memory, Flags.App, DemoPolicy, vena.Guard(Flags.contract()) } {
+        let change = Change { enabled: true }
+        let res = http.call_req(http.TestReq.put(PATH).bearer("demo-reader").json(change))
+        assert res.status == 403
+        assert !http.call_req(http.TestReq.get(PATH)).json<Flag>()?.enabled
+        let log = http.call_req(http.TestReq.get("$PATH/history").bearer("demo-reader"))
+        assert log.status == 200
+        assert log.json<Vec<Flag>>()?.len() == 1
+    }
+}
+
+test "repeating an editor PUT records only one transition" {
+    provide { Memory, Flags.App, DemoPolicy, vena.Guard(Flags.contract()) } {
+        for _ in 0..2u64 {
+            let req = http.TestReq.put(PATH).bearer("demo-editor").json(Change { enabled: true })
+            assert http.call_req(req).status == 200
+        }
+        let res = http.call_req(http.TestReq.get("$PATH/history").bearer("demo-reader"))
+        let log = res.json<Vec<Flag>>()?
+        assert log.len() == 2
+        assert !log[0].enabled && log[1].enabled
+        assert http.call_req(http.TestReq.get(PATH)).json<Flag>()?.enabled
+    }
+}
+
+test "authorized input still goes through Blood decoding and domain errors" {
+    provide { Memory, Flags.App, DemoPolicy, vena.Guard(Flags.contract()) } {
+        let bad = http.TestReq.put(PATH).bearer("demo-editor").body_json("{")
+        assert http.call_req(bad).status == 422
+        assert http.call_req(http.TestReq.get("/v1/flags/absent")).status == 404
+    }
+}
+
+test "unmatched requests retain the router's 404 and 405 with Allow" {
+    provide { Memory, Flags.App, DemoPolicy, vena.Guard(Flags.contract()) } {
+        let missing = http.call_req(http.TestReq.get("/unknown"))
+        assert missing.status == 404
+        assert missing.json<http.ProblemDetails>()?.status == .Some(404)
+        let res = http.call_req(http.TestReq.delete(PATH))
+        assert res.status == 405 && res.header("Allow") == .Some("GET, HEAD, PUT")
+        assert res.json<http.ProblemDetails>()?.status == .Some(405)
+    }
+}
+
+test "implicit HEAD inherits the matched GET policy" {
+    provide { Memory, Flags.App, DemoPolicy, vena.Guard(Flags.contract()) } {
+        assert http.call_req(http.TestReq.head(PATH)).status == 200
+        assert http.call_req(http.TestReq.head("$PATH/history")).status == 401
+    }
+}
+
+test "a mismatched route template fails closed" {
+    let contract = Flags.contract()
+    contract.endpoints[0].path = "/wrong"
+    provide { Memory, Flags.App, DemoPolicy, vena.Guard(move contract) } {
+        assert http.call_req(http.TestReq.get(PATH)).status == 500
+    }
+}
+
+test "missing metadata never makes a route public" {
+    let empty = http.ApiContract { name: "Empty" }
+    provide { Memory, Flags.App, DemoPolicy, vena.Guard(move empty) } {
+        assert http.call_req(http.TestReq.get(PATH)).status == 500
+    }
+}
+
+test "a public GET descriptor cannot be used to authorize PUT at the same path" {
+    let contract = Flags.contract()
+    contract.endpoints[1].method = .Get
+    contract.endpoints[1].is_public = true
+    provide { Memory, Flags.App, DemoPolicy, vena.Guard(move contract) } {
+        let req = http.TestReq.put(PATH).json(Change { enabled: true })
+        assert http.call_req(req).status == 500
+    }
+}

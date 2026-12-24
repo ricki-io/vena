@@ -1,0 +1,50 @@
+namespace vena
+
+/// The app owns the credential store and decides access per operation.
+@derive(Copy)
+pub enum Decision { Allow, Challenge, Forbid }
+
+pub service Policy {
+    fn decide(endpoint: http.EndpointContract, request: http.Request) -> Decision
+}
+
+/// Wrap a generated Service.App with the matching Service.contract().
+/// Standalone http.Api apps assign zero-based IDs in contract order.
+pub layer Guard(move contract: http.ApiContract): http.App needs { http.App, Policy } {
+    fn routes(mut builder: http.RouterBuilder) fails { http.RouteConflict } {
+        http.App.routes(mut builder)?
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        if req.match_status == 405 {
+            return http.Response.status_problem(405).with_header("Allow", req.allow)
+        }
+        if req.match_status == 404 || req.route_id == http.NO_ROUTE {
+            return http.Response.status_problem(404)
+        }
+
+        let index = req.route_id.to_u64()
+        if index >= contract.endpoints.len() { return http.Response.status_problem(500) }
+        let ep = contract.endpoints[index]
+        let inherited_head = req.method() is .Head && ep.method is .Get
+        if ep.path != req.pattern || (ep.method != req.method() && !inherited_head) {
+            return http.Response.status_problem(500)
+        }
+        if ep.is_public { return http.App.handle(mut req) }
+        match Policy.decide(ep, req) {
+            .Allow => http.App.handle(mut req)
+            .Challenge => http.Response.status_problem(401).with_header("WWW-Authenticate", "Bearer")
+            .Forbid => http.Response.status_problem(403)
+        }
+    }
+}
+
+/// A deterministic, reviewable snapshot of the exposed HTTP surface.
+pub fn inventory(contract: http.ApiContract) -> str {
+    let output: str = ""
+    for ep in contract.endpoints {
+        let access = if ep.is_public { "public" } else { "policy" }
+        output.push("$access ${http.method_name(ep.method)} ${ep.path} -> ${ep.operation} (${ep.status})\n")
+    }
+    output
+}

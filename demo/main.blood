@@ -1,0 +1,66 @@
+namespace demo
+
+@derive(std.Json, Eq, Show)
+pub struct Flag { key: str, enabled: bool }
+
+@derive(Copy, std.Json)
+pub struct Change { enabled: bool }
+
+@derive(http.Api)
+@http.api(prefix: "/v1", summary: "Feature flags")
+pub service Flags {
+    /// Read the current value of a flag.
+    @http.get(path: "/flags/{key}", public: true)
+    fn read(key: str) -> Flag fails { std.NotFound }
+
+    /// Set a flag and record changes.
+    @http.put(path: "/flags/{key}")
+    @http.body(change)
+    fn update(key: str, change: Change) -> Flag fails { std.NotFound }
+
+    /// Read a flag's value history, oldest first.
+    @http.get(path: "/flags/{key}/history")
+    fn history(key: str) -> Vec<Flag> fails { std.NotFound }
+}
+
+// Deliberately fake credentials for local experiments only.
+layer DemoPolicy: vena.Policy {
+    fn decide(endpoint: http.EndpointContract, request: http.Request) -> vena.Decision {
+        let token = request.bearer() ?? return .Challenge
+        if token == "demo-editor" { return .Allow }
+        if token != "demo-reader" { return .Challenge }
+        if endpoint.operation == "history" { .Allow } else { .Forbid }
+    }
+}
+
+layer Memory: Flags {
+    let changes: std.sync.Shared<std.sync.Mutex<Vec<Flag>>> =
+        std.sync.Shared.new_mutex<Vec<Flag>>([Flag { key: "beta", enabled: false }])
+
+    fn read(key: str) -> Flag fails { std.NotFound } {
+        if key != "beta" { fail std.NotFound {} }
+        std.sync.Shared.with_mutex(changes, { entries => entries[entries.len() - 1].clone() })
+    }
+
+    fn update(key: str, change: Change) -> Flag fails { std.NotFound } {
+        if key != "beta" { fail std.NotFound {} }
+        std.sync.Shared.with_mutex(changes, { mut entries =>
+            let flag = Flag { key: key.clone(), enabled: change.enabled }
+            if entries[entries.len() - 1] != flag { entries.push(flag.clone()) }
+            flag
+        })
+    }
+
+    fn history(key: str) -> Vec<Flag> fails { std.NotFound } {
+        if key != "beta" { fail std.NotFound {} }
+        std.sync.Shared.with_mutex(changes, { entries => entries.clone() })
+    }
+}
+
+pub fn main() fails { std.sys.IoError, http.RouteConflict } {
+    provide { std.sys.Host, Memory, Flags.App, DemoPolicy, vena.Guard(Flags.contract()) } {
+        std.sys.Stdio.eprintln(vena.inventory(Flags.contract()))
+        std.sys.Stdio.eprintln("http://127.0.0.1:8080/v1/flags/beta")
+        http.serve(8080)?
+    }
+}
