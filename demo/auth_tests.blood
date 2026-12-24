@@ -1,0 +1,116 @@
+namespace demo
+
+priv fn me(key: str) -> http.TestReq { http.TestReq.get("/v1/me").header("X-API-Key", key) }
+
+test "successive callers receive only their own identity and never the key" {
+    provide {
+        Demo, std.sys.Clock.Fixed, vena.ApiKeys(test_keys()?), vena.Scoped(test_quota()?),
+        vena.Guard(Flags.contract()), Responses,
+    } {
+        let first = http.call_req(me("demo-editor"))
+        assert first.status == 200 && first.header("Cache-Control") == .Some("no-store")
+        let editor = first.json<vena.Identity>()?
+        assert editor.subject == "editor" && editor.can("flags.write")
+        assert !std.text.contains(first.body_text()?, "demo-editor")
+        let second = http.call_req(http.TestReq.get("/v1/me").bearer("demo-reader"))
+        let reader = second.json<vena.Identity>()?
+        assert reader.subject == "reader" && !reader.can("flags.write")
+        assert http.call_req(http.TestReq.get("/v1/me")).status == 401
+    }
+}
+
+test "reject ambiguous, malformed and non-header credentials" {
+    provide {
+        Demo, std.sys.Clock.Fixed, vena.ApiKeys(test_keys()?), vena.Scoped(test_quota()?),
+        vena.Guard(Flags.contract()), Responses,
+    } {
+        for req in [
+            me("demo-editor").header("x-api-key", "demo-reader"),
+            me("demo-editor").bearer("demo-editor"),
+            me("demo-editor").header("Authorization", ""),
+            me("demo-reader,demo-editor"),
+            me("DEMO-EDITOR"),
+            http.TestReq.get("/v1/me").bearer("demo-reader").header("authorization", "Bearer demo-editor"),
+            http.TestReq.get("/v1/me").header("Authorization", "Basic demo-editor"),
+            http.TestReq.get("/v1/me?api_key=demo-editor"),
+        ] {
+            let res = http.call_req(req)
+            assert res.status == 401
+            assert res.header("WWW-Authenticate") == .Some("Bearer")
+            assert !std.text.contains(res.body_text()?, "demo-editor")
+        }
+    }
+}
+
+test "aliases share a quota across routes and credential headers, other subjects do not" {
+    let ring = test_keys()?
+    ring.add("rotated", vena.Identity { subject: "editor", scopes: ["identity.read"] })?
+    provide {
+        Demo, std.sys.Clock.Test, vena.ApiKeys(move ring), vena.Scoped(vena.Quota.per_minute(30, 1)?),
+        vena.Guard(Flags.contract()), Responses,
+    } {
+        assert http.call_req(me("rotated")).status == 200
+        let denied = http.call_req(http.TestReq.put(PATH).bearer("demo-editor").body_json("{"))
+        assert denied.status == 429 && denied.header("Retry-After") == .Some("2")
+        assert denied.json<http.ProblemDetails>()?.status == .Some(429)
+        assert denied.header("Cache-Control") == .Some("no-store")
+        assert http.call_req(me("demo-reader")).status == 200
+        assert http.call_req(http.TestReq.get(PATH)).status == 200
+        std.sys.Clock.TestControl.advance(std.time.millis(1500))
+        assert http.call_req(me("demo-editor")).header("Retry-After") == .Some("1")
+        std.sys.Clock.TestControl.advance(std.time.millis(500))
+        assert http.call_req(me("demo-editor")).status == 200
+    }
+}
+
+test "failed credentials and forbidden operations do not consume a subject's budget" {
+    provide {
+        Demo, std.sys.Clock.Fixed, vena.ApiKeys(test_keys()?), vena.Scoped(vena.Quota.per_minute(60, 1, 1)?),
+        vena.Guard(Flags.contract()), Responses,
+    } {
+        assert http.call_req(me("unknown")).status == 401
+        assert http.call_req(http.TestReq.put(PATH).header("x-api-key", "demo-reader")).status == 403
+        assert http.call_req(me("demo-reader")).status == 200
+        assert http.call_req(me("demo-reader")).status == 429
+        assert http.call_req(me("demo-editor")).status == 503
+    }
+}
+
+test "a rejected write cannot mutate the store and authorized validation failures cost a token" {
+    provide {
+        Demo, std.sys.Clock.Fixed, vena.ApiKeys(test_keys()?), vena.Scoped(vena.Quota.per_minute(60, 1)?),
+        vena.Guard(Flags.contract()), Responses,
+    } {
+        let bad = http.TestReq.put(PATH).bearer("demo-editor").body_json("{")
+        assert http.call_req(bad).status == 422
+        let update = http.TestReq.put(PATH).bearer("demo-editor").json(Change { enabled: true })
+        assert http.call_req(update).status == 429
+        assert !http.call_req(http.TestReq.get(PATH)).json<Flag>()?.enabled
+    }
+}
+
+test "configured keys replace the public local fixtures" {
+    let env = std.sys.EnvMap.empty().set("VENA_READER_KEY", "read-test")?.set("VENA_EDITOR_KEY", "edit-test")?
+    provide { std.sys.Env.Fixed(move env) } {
+        let ring = configured_keys()?
+        provide {
+            Demo, std.sys.Clock.Fixed, vena.ApiKeys(move ring), vena.Scoped(test_quota()?),
+            vena.Guard(Flags.contract()), Responses,
+        } {
+            assert http.call_req(me("demo-reader")).status == 401
+            assert http.call_req(me("demo-editor")).status == 401
+            assert http.call_req(me("edit-test")).json<vena.Identity>()?.subject == "editor"
+            assert http.call_req(me("read-test")).json<vena.Identity>()?.subject == "reader"
+        }
+    }
+}
+
+test "incomplete or duplicate environment keys fail startup" {
+    provide { std.sys.Env.Fixed(std.sys.EnvMap.empty().set("VENA_EDITOR_KEY", "new-key")?) } {
+        assert (try configured_keys()) is .Err(vena.AuthError.InvalidKey)
+    }
+    let env = std.sys.EnvMap.empty().set("VENA_READER_KEY", "same")?.set("VENA_EDITOR_KEY", "same")?
+    provide { std.sys.Env.Fixed(move env) } {
+        assert (try configured_keys()) is .Err(vena.AuthError.DuplicateKey)
+    }
+}

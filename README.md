@@ -28,6 +28,12 @@ pub service Flags {
     @http.body(plan)
     @vena.auth(scope: "flags.write")
     fn preview(key: str, plan: Rollout) -> Preview fails { std.NotFound, http.Answered }
+
+    /// Inspect the authenticated subject and its grants.
+    @http.get(path: "/me")
+    @http.request(request)
+    @vena.auth(scope: "identity.read")
+    fn me(request: http.Request) -> vena.Identity fails { http.Answered }
 }
 ```
 
@@ -58,10 +64,19 @@ Expect 200, 401, 200 and 200. The history starts with `false` and ends with `tru
 
 | Route | Anonymous | demo-reader | demo-editor |
 |---|---:|---:|---:|
+| GET /v1/me | 401 | 200 | 200 |
 | GET /v1/flags/beta | 200 | 200 | 200 |
 | PUT /v1/flags/beta with valid JSON | 401 | 403 | 200 |
 | GET /v1/flags/beta/history | 401 | 200 | 200 |
 | POST /v1/flags/beta/preview with a valid rollout | 401 | 403 | 200 |
+
+## Identify the caller
+
+```sh
+curl -i http://127.0.0.1:8080/v1/me -H 'X-API-Key: demo-reader'
+```
+
+Choose one of `X-API-Key` or `Authorization: Bearer`. Both use the same registry. The demo grants 20 immediate requests per subject and refills one token per second. A 429 includes `Retry-After`. The [authentication guide](docs/authentication.md) explains scope checks, key configuration and quota limits.
 
 ## Validate a rollout
 
@@ -76,16 +91,24 @@ This returns 422 with separate errors for the short audience and missing confirm
 
 1. Copy the [demo package](demo/package.blood) into a workspace member. Change its name, entry point and namespace, then register it in `workspace.blood`.
 2. Derive `http.Api` and `vena.Access`. Mark each operation with either `public: true` or `@vena.auth(scope: "...")`. Implement the service in a layer.
-3. Implement `vena.Authorizer` to decide which scopes the caller may use. Wire the generated policy and the matching contract into the guard. Use the same layers in tests.
+3. Provide `vena.ApiKeys` and `vena.Scoped` to enforce scopes and a per-subject quota. Wire the generated policy and the matching contract into the guard. Use the same layers in tests.
 4. Derive `vena.Validate` for request types and call `vena.validate(input)?` or `vena.errors(input)` in the handler before changing state.
 
 ```blood
-bundle Demo = { Memory, Flags.App, DemoAuth, Flags.Policy }
+bundle Demo = { Memory, Flags.App, Flags.Policy }
 bundle Responses = { vena.Problems, NoCache, vena.Intercept }
 
-pub fn main() fails { std.sys.IoError, http.RouteConflict } {
-    provide { std.sys.Host, Demo, vena.Guard(Flags.contract()), Responses } {
-        http.serve(8080)?
+pub fn main() needs { std.sys.Env } fails { std.sys.IoError, http.RouteConflict, vena.AuthError } {
+    let ring = configured_keys()?
+    let quota = vena.Quota.per_minute(60, 20)?
+    provide {
+        std.sys.Host, Demo, vena.ApiKeys(move ring), vena.Scoped(move quota),
+        vena.Guard(Flags.contract()), Responses,
+    } {
+        std.sys.Stdio.eprintln(vena.inventory(Flags.contract()))
+        std.sys.Stdio.eprintln("http://127.0.0.1:$PORT/v1/flags/beta")
+        let options = http.ServeOptions { config: http.Config { max_body: BODY_LIMIT } }
+        http.serve_with(PORT, options, { _ => .Continue })?
     }
 }
 ```
@@ -94,4 +117,4 @@ The [full demo](demo/main.blood) also sets a 16 KiB request body limit. The [int
 
 ## Local development only
 
-The demo accepts public test tokens and stores unbounded history in memory. It binds to loopback. [Blood is pre-alpha](https://blood-lang.org/) and its TLS and cryptography are unaudited. Vena currently supports standalone services. Keep the generated app, policy and contract together.
+When both `VENA_READER_KEY` and `VENA_EDITOR_KEY` are absent, the demo accepts public test tokens. The demo uses loopback HTTP and stores unbounded history in memory. [Blood is pre-alpha](https://blood-lang.org/) and its TLS and cryptography are unaudited. Vena currently supports standalone services. Keep the generated app, policy and contract together.

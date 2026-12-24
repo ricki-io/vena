@@ -1,0 +1,51 @@
+namespace vena
+
+test "scopes use exact membership and never imply wildcard access" {
+    let actor = Identity { subject: "user", scopes: ["flags.read", "*"] }
+    assert actor.can("flags.read")
+    assert !actor.can("flags") && !actor.can("flags.write") && !actor.can("FLAGS.READ")
+    assert !actor.can("")
+}
+
+test "reject invalid keys, duplicate assignments and bad subjects at registration" {
+    let ring = Keyring.new()
+    for key in ["", " spaced", "tab\tkey", "joined,keys", "東京"] {
+        assert (try ring.add(key, Identity { subject: "user" })) is .Err(AuthError.InvalidKey)
+    }
+    assert (try ring.add("key", Identity { subject: " " })) is .Err(AuthError.InvalidIdentity)
+    assert (try ring.add("key", Identity { subject: "user", scopes: [" "] })) is .Err(AuthError.InvalidIdentity)
+    ring.add("key", Identity { subject: "user" })?
+    assert (try ring.add("key", Identity { subject: "admin" })) is .Err(AuthError.DuplicateKey)
+}
+
+test "keys have a bounded length" {
+    let key: str = ""
+    for _ in 0..256u64 { key.push("a") }
+    let ring = Keyring.new()
+    ring.add(key, Identity { subject: "user" })?
+    key.push("x")
+    assert (try ring.add(key, Identity { subject: "user" })) is .Err(AuthError.InvalidKey)
+}
+
+test "zero configuration cannot disable enforcement by accident" {
+    assert (try Quota.per_minute(0, 1)) is .Err(AuthError.InvalidQuota)
+    assert (try Quota.per_minute(10, 0)) is .Err(AuthError.InvalidQuota)
+    assert (try Quota.per_minute(10, 1, 0)) is .Err(AuthError.InvalidQuota)
+}
+
+test "bounded quotas fail closed at capacity and retire full buckets" {
+    let quota = Quota.per_minute(60, 1, 1)?
+    assert quota.admit("alpha", 0) is .Allow
+    assert quota.admit("beta", 0) is .Unavailable
+    assert quota.admit("alpha", 0) is .Limited { seconds: 1 }
+    assert quota.admit("beta", 1_000_000_000) is .Allow
+}
+
+test "the retry interval rounds fractions up and denied attempts do not postpone refill" {
+    let quota = Quota.per_minute(24, 1)?
+    assert quota.admit("alpha", 0) is .Allow
+    assert quota.admit("alpha", 0) is .Limited { seconds: 3 }
+    assert quota.admit("alpha", 500_000_000) is .Limited { seconds: 2 }
+    assert quota.admit("alpha", 2_499_999_999) is .Limited { seconds: 1 }
+    assert quota.admit("alpha", 2_500_000_000) is .Allow
+}

@@ -49,19 +49,38 @@ pub service Flags {
     @http.body(plan)
     @vena.auth(scope: "flags.write")
     fn preview(key: str, plan: Rollout) -> Preview fails { std.NotFound, http.Answered }
+
+    /// Inspect the authenticated subject and its grants.
+    @http.get(path: "/me")
+    @http.request(request)
+    @vena.auth(scope: "identity.read")
+    fn me(request: http.Request) -> vena.Identity fails { http.Answered }
 }
 
-// Deliberately fake credentials for local experiments only.
-layer DemoAuth: vena.Authorizer {
-    fn authorize(scope: str, request: http.Request) -> vena.Decision {
-        let token = request.bearer() ?? return .Challenge
-        if token == "demo-editor" { return .Allow }
-        if token != "demo-reader" { return .Challenge }
-        if scope == "flags.history" { .Allow } else { .Forbid }
+fn keys(reader: str, editor: str) -> vena.Keyring fails { vena.AuthError } {
+    let ring = vena.Keyring.new()
+    ring.add(reader, vena.Identity { subject: "reader", scopes: ["identity.read", "flags.history"] })?
+    ring.add(editor, vena.Identity { subject: "editor", scopes: ["identity.read", "flags.history", "flags.write"] })?
+    ring
+}
+
+// Local demo credentials are used only when both settings are absent.
+fn configured_keys() -> vena.Keyring needs { std.sys.Env } fails { vena.AuthError } {
+    let reader = std.sys.Env.var_bytes("VENA_READER_KEY")
+    let editor = std.sys.Env.var_bytes("VENA_EDITOR_KEY")
+    if reader is .None && editor is .None { return keys("demo-reader", "demo-editor")? }
+    let a = reader ?? fail vena.AuthError.InvalidKey
+    let b = editor ?? fail vena.AuthError.InvalidKey
+    let read_key = a.to_str() ?? fail vena.AuthError.InvalidKey
+    let edit_key = b.to_str() ?? fail vena.AuthError.InvalidKey
+    keys(read_key, edit_key)?
+}
+
+layer Memory: Flags needs { vena.Authenticator } {
+    fn me(request: http.Request) -> vena.Identity fails { http.Answered } {
+        vena.identity(request)?
     }
-}
 
-layer Memory: Flags {
     let changes: std.sync.Shared<std.sync.Mutex<Vec<Flag>>> =
         std.sync.Shared.new_mutex<Vec<Flag>>([Flag { key: "beta", enabled: false }])
 
@@ -102,14 +121,19 @@ layer NoCache: vena.Middleware {
     }
 }
 
-bundle Demo = { Memory, Flags.App, DemoAuth, Flags.Policy }
+bundle Demo = { Memory, Flags.App, Flags.Policy }
 bundle Responses = { vena.Problems, NoCache, vena.Intercept }
 
 priv const PORT: u16 = 8080
 priv const BODY_LIMIT: u64 = 16 * 1024
 
-pub fn main() fails { std.sys.IoError, http.RouteConflict } {
-    provide { std.sys.Host, Demo, vena.Guard(Flags.contract()), Responses } {
+pub fn main() needs { std.sys.Env } fails { std.sys.IoError, http.RouteConflict, vena.AuthError } {
+    let ring = configured_keys()?
+    let quota = vena.Quota.per_minute(60, 20)?
+    provide {
+        std.sys.Host, Demo, vena.ApiKeys(move ring), vena.Scoped(move quota),
+        vena.Guard(Flags.contract()), Responses,
+    } {
         std.sys.Stdio.eprintln(vena.inventory(Flags.contract()))
         std.sys.Stdio.eprintln("http://127.0.0.1:$PORT/v1/flags/beta")
         let options = http.ServeOptions { config: http.Config { max_body: BODY_LIMIT } }

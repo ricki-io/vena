@@ -77,7 +77,7 @@ fn check_plan(plan: Rollout) fails { http.Answered } {
 ## Error order
 
 1. The transport applies body limits. The demo rejects bodies over 16 KiB with 413.
-2. The guard checks access. The preview requires the editor scope. Missing credentials yield 401 and the reader token yields 403.
+2. The guard checks access. The preview requires `flags.write`. Missing credentials yield 401 and the reader key yields 403. The [quota](authentication.md) can return 429 before decoding.
 3. Malformed JSON or an incompatible type produces Blood's `http.JsonBodyProblem` with 422. It reports the first decoding failure and may include `field`, `at`, `expected` and `found`.
 4. A decoded request reaches the explicit validation call. Rule failures produce `vena.ValidationProblem` with an `errors` array. The Phase 1 response layer preserves both 422 formats.
 5. The demo looks up the flag only after successful validation. An unknown key yields 404.

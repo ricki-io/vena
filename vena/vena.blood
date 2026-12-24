@@ -2,7 +2,7 @@ namespace vena
 
 /// The app owns the credential store and decides access per operation.
 @derive(Copy)
-pub enum Decision { Allow, Challenge, Forbid }
+pub enum Decision { Allow, Challenge, Forbid, Limited { seconds: u64 }, Unavailable }
 
 pub service Policy {
     fn decide(endpoint: http.EndpointContract, request: http.Request) -> Decision
@@ -33,8 +33,11 @@ pub layer Guard(move contract: http.ApiContract): http.App needs { http.App, Pol
         if ep.is_public { return http.App.handle(mut req) }
         match Policy.decide(ep, req) {
             .Allow => http.App.handle(mut req)
-            .Challenge => http.Response.status_problem(401).with_header("WWW-Authenticate", "Bearer")
+            .Challenge => challenge()
             .Forbid => http.Response.status_problem(403)
+            .Limited { seconds } => http.Response.status_problem(429)
+                .with_header("Retry-After", "$seconds").with_header("Cache-Control", "no-store")
+            .Unavailable => http.Response.status_problem(503).with_header("Cache-Control", "no-store")
         }
     }
 }

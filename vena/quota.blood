@@ -1,0 +1,43 @@
+namespace vena
+
+/// One bounded in-memory token bucket per authenticated subject.
+pub struct Quota {
+    priv buckets: ratelimit.KeyedLimiter<str>,
+}
+
+pub fn Quota.per_minute(tokens: u64, burst: u64, max_subjects: u64 = 1024) -> Quota fails { AuthError } {
+    if tokens == 0 || burst == 0 || max_subjects == 0 { fail AuthError.InvalidQuota }
+    let config = ratelimit.KeyedConfig {
+        rate: ratelimit.Rate.per_minute(tokens), burst, max_keys: max_subjects,
+    }
+    let buckets = ratelimit.KeyedLimiter.new<str>(config) ?? fail AuthError.InvalidQuota
+    Quota { buckets }
+}
+
+priv fn share_quota(move quota: Quota) -> std.sync.Shared<std.sync.Mutex<Quota>> {
+    std.sync.Shared.new_mutex<Quota>(move quota)
+}
+
+pub fn Quota.admit(mut quota: Quota, subject: str, now_ns: u64) -> Decision {
+    let result = quota.buckets.check(subject, now_ns) ?? return .Unavailable
+    match result {
+        .Allowed => .Allow
+        .Denied { retry_after_ns } => {
+            let seconds = if retry_after_ns == 0 { 1u64 } else { 1 + (retry_after_ns - 1) / 1_000_000_000 }
+            .Limited { seconds }
+        }
+        .ExceedsBurst => .Unavailable
+    }
+}
+
+/// Check the generated policy's scope before charging the subject's bucket.
+pub layer Scoped(move quota: Quota): Authorizer needs { Authenticator, std.sys.Clock } {
+    let state: std.sync.Shared<std.sync.Mutex<Quota>> = share_quota(move quota)
+
+    fn authorize(scope: str, request: http.Request) -> Decision {
+        let actor = Authenticator.identify(request) ?? return .Challenge
+        if !actor.can(scope) { return .Forbid }
+        let now = std.sys.Clock.now()
+        std.sync.Shared.with_mutex(state, { mut limits => limits.admit(actor.subject, now) })
+    }
+}

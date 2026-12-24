@@ -1,14 +1,25 @@
 namespace demo
 
+priv fn test_keys() -> vena.Keyring fails { vena.AuthError } {
+    keys("demo-reader", "demo-editor")?
+}
+
+priv fn test_quota() -> vena.Quota fails { vena.AuthError } {
+    vena.Quota.per_minute(60, 20)?
+}
+
 priv const PATH: str = "/v1/flags/beta"
 
 test "changing access or adding an endpoint requires reviewing the inventory" {
-    let expected = "public GET /v1/flags/{key} -> read (200)\npolicy PUT /v1/flags/{key} -> update (200)\npolicy GET /v1/flags/{key}/history -> history (200)\npolicy POST /v1/flags/{key}/preview -> preview (200)\n"
+    let expected = "public GET /v1/flags/{key} -> read (200)\npolicy PUT /v1/flags/{key} -> update (200)\npolicy GET /v1/flags/{key}/history -> history (200)\npolicy POST /v1/flags/{key}/preview -> preview (200)\npolicy GET /v1/me -> me (200)\n"
     assert vena.inventory(Flags.contract()) == expected
 }
 
 test "the generated client reads a public flag through the guard" {
-    provide { Demo, vena.Guard(Flags.contract()), Responses, http.Call.Loopback } {
+    provide {
+        Demo, std.sys.Clock.Fixed, vena.ApiKeys(test_keys()?), vena.Scoped(test_quota()?),
+        vena.Guard(Flags.contract()), Responses, http.Call.Loopback,
+    } {
         let api = Flags.Client { base: "http://local" }
         let flag = api.read("beta")?
         assert flag.key == "beta" && !flag.enabled
@@ -16,7 +27,10 @@ test "the generated client reads a public flag through the guard" {
 }
 
 test "a protected write challenges anonymous callers before JSON decoding" {
-    provide { Demo, vena.Guard(Flags.contract()), Responses } {
+    provide {
+        Demo, std.sys.Clock.Fixed, vena.ApiKeys(test_keys()?), vena.Scoped(test_quota()?),
+        vena.Guard(Flags.contract()), Responses,
+    } {
         let res = http.call_req(http.TestReq.put(PATH).body_json("{"))
         assert res.status == 401
         assert res.header("WWW-Authenticate") == .Some("Bearer")
@@ -26,7 +40,10 @@ test "a protected write challenges anonymous callers before JSON decoding" {
 }
 
 test "a reader may see history but cannot modify the flag" {
-    provide { Demo, vena.Guard(Flags.contract()), Responses } {
+    provide {
+        Demo, std.sys.Clock.Fixed, vena.ApiKeys(test_keys()?), vena.Scoped(test_quota()?),
+        vena.Guard(Flags.contract()), Responses,
+    } {
         let change = Change { enabled: true }
         let res = http.call_req(http.TestReq.put(PATH).bearer("demo-reader").json(change))
         assert res.status == 403
@@ -38,7 +55,10 @@ test "a reader may see history but cannot modify the flag" {
 }
 
 test "repeating an editor PUT records only one transition" {
-    provide { Demo, vena.Guard(Flags.contract()), Responses } {
+    provide {
+        Demo, std.sys.Clock.Fixed, vena.ApiKeys(test_keys()?), vena.Scoped(test_quota()?),
+        vena.Guard(Flags.contract()), Responses,
+    } {
         for _ in 0..2u64 {
             let req = http.TestReq.put(PATH).bearer("demo-editor").json(Change { enabled: true })
             assert http.call_req(req).status == 200
@@ -52,7 +72,10 @@ test "repeating an editor PUT records only one transition" {
 }
 
 test "authorized input still goes through Blood decoding and domain errors" {
-    provide { Demo, vena.Guard(Flags.contract()), Responses } {
+    provide {
+        Demo, std.sys.Clock.Fixed, vena.ApiKeys(test_keys()?), vena.Scoped(test_quota()?),
+        vena.Guard(Flags.contract()), Responses,
+    } {
         let bad = http.TestReq.put(PATH).bearer("demo-editor").body_json("{")
         assert http.call_req(bad).status == 422
         assert http.call_req(http.TestReq.get("/v1/flags/absent")).status == 404
@@ -60,7 +83,10 @@ test "authorized input still goes through Blood decoding and domain errors" {
 }
 
 test "unmatched requests retain the router's 404 and 405 with Allow" {
-    provide { Demo, vena.Guard(Flags.contract()), Responses } {
+    provide {
+        Demo, std.sys.Clock.Fixed, vena.ApiKeys(test_keys()?), vena.Scoped(test_quota()?),
+        vena.Guard(Flags.contract()), Responses,
+    } {
         let missing = http.call_req(http.TestReq.get("/unknown"))
         assert missing.status == 404
         assert missing.json<http.ProblemDetails>()?.status == .Some(404)
@@ -71,7 +97,10 @@ test "unmatched requests retain the router's 404 and 405 with Allow" {
 }
 
 test "implicit HEAD inherits the matched GET policy" {
-    provide { Demo, vena.Guard(Flags.contract()), Responses } {
+    provide {
+        Demo, std.sys.Clock.Fixed, vena.ApiKeys(test_keys()?), vena.Scoped(test_quota()?),
+        vena.Guard(Flags.contract()), Responses,
+    } {
         assert http.call_req(http.TestReq.head(PATH)).status == 200
         assert http.call_req(http.TestReq.head("$PATH/history")).status == 401
     }
@@ -80,14 +109,20 @@ test "implicit HEAD inherits the matched GET policy" {
 test "a mismatched route template fails closed" {
     let contract = Flags.contract()
     contract.endpoints[0].path = "/wrong"
-    provide { Demo, vena.Guard(move contract) } {
+    provide {
+        Demo, std.sys.Clock.Fixed, vena.ApiKeys(test_keys()?), vena.Scoped(test_quota()?),
+        vena.Guard(move contract),
+    } {
         assert http.call_req(http.TestReq.get(PATH)).status == 500
     }
 }
 
 test "missing metadata never makes a route public" {
     let empty = http.ApiContract { name: "Empty" }
-    provide { Demo, vena.Guard(move empty) } {
+    provide {
+        Demo, std.sys.Clock.Fixed, vena.ApiKeys(test_keys()?), vena.Scoped(test_quota()?),
+        vena.Guard(move empty),
+    } {
         assert http.call_req(http.TestReq.get(PATH)).status == 500
     }
 }
@@ -96,14 +131,20 @@ test "a public GET descriptor cannot be used to authorize PUT at the same path" 
     let contract = Flags.contract()
     contract.endpoints[1].method = .Get
     contract.endpoints[1].is_public = true
-    provide { Demo, vena.Guard(move contract) } {
+    provide {
+        Demo, std.sys.Clock.Fixed, vena.ApiKeys(test_keys()?), vena.Scoped(test_quota()?),
+        vena.Guard(move contract),
+    } {
         let req = http.TestReq.put(PATH).json(Change { enabled: true })
         assert http.call_req(req).status == 500
     }
 }
 
 test "the outer middleware sets cache policy for both public and denied responses" {
-    provide { Demo, vena.Guard(Flags.contract()), Responses } {
+    provide {
+        Demo, std.sys.Clock.Fixed, vena.ApiKeys(test_keys()?), vena.Scoped(test_quota()?),
+        vena.Guard(Flags.contract()), Responses,
+    } {
         let ok = http.call_req(http.TestReq.get(PATH))
         let denied = http.call_req(http.TestReq.put(PATH))
         assert ok.header("Cache-Control") == .Some("no-store")
@@ -119,7 +160,7 @@ priv layer WriterOnly: vena.Authorizer {
 }
 
 test "the generated policy passes the precise scope and request to a replacement authorizer" {
-    provide { Memory, Flags.App, WriterOnly, Flags.Policy, vena.Guard(Flags.contract()) } {
+    provide { Demo, WriterOnly, vena.ApiKeys(test_keys()?), vena.Guard(Flags.contract()) } {
         let req = http.TestReq.put(PATH).json(Change { enabled: true })
         assert http.call_req(req).status == 200
         assert http.call_req(http.TestReq.get("$PATH/history")).status == 403
@@ -130,7 +171,10 @@ test "the generated policy passes the precise scope and request to a replacement
 test "the generated policy denies unknown operation names even for an editor" {
     let contract = Flags.contract()
     contract.endpoints[1].operation = "unknown"
-    provide { Demo, vena.Guard(move contract) } {
+    provide {
+        Demo, std.sys.Clock.Fixed, vena.ApiKeys(test_keys()?), vena.Scoped(test_quota()?),
+        vena.Guard(move contract),
+    } {
         let req = http.TestReq.put(PATH).bearer("demo-editor").json(Change { enabled: true })
         assert http.call_req(req).status == 403
     }
@@ -141,7 +185,10 @@ priv fn preview_request(body: str) -> http.TestReq {
 }
 
 test "preview returns a single problem listing missing fields" {
-    provide { Demo, vena.Guard(Flags.contract()), Responses } {
+    provide {
+        Demo, std.sys.Clock.Fixed, vena.ApiKeys(test_keys()?), vena.Scoped(test_quota()?),
+        vena.Guard(Flags.contract()), Responses,
+    } {
         let res = http.call_req(preview_request("{}"))
         assert res.status == 422 && res.content_type() == .Some(http.PROBLEM_MEDIA_TYPE)
         assert res.header("Cache-Control") == .Some("no-store")
@@ -154,7 +201,10 @@ test "preview returns a single problem listing missing fields" {
 }
 
 test "a custom rule joins field errors without echoing the submitted input" {
-    provide { Demo, vena.Guard(Flags.contract()), Responses } {
+    provide {
+        Demo, std.sys.Clock.Fixed, vena.ApiKeys(test_keys()?), vena.Scoped(test_quota()?),
+        vena.Guard(Flags.contract()), Responses,
+    } {
         let body = r#"{"audience":"internal-only-cohort-name-that-is-too-long-for-this-input","percent":51}"#
         let res = http.call_req(preview_request(body))
         assert res.status == 422
@@ -168,7 +218,10 @@ test "a custom rule joins field errors without echoing the submitted input" {
 }
 
 test "the preview accepts inclusive boundaries and never updates history" {
-    provide { Demo, vena.Guard(Flags.contract()), Responses } {
+    provide {
+        Demo, std.sys.Clock.Fixed, vena.ApiKeys(test_keys()?), vena.Scoped(test_quota()?),
+        vena.Guard(Flags.contract()), Responses,
+    } {
         for body in [r#"{"audience":"QA","percent":1}"#, r#"{"audience":"QA","percent":50}"#,
                      r#"{"audience":"QA","percent":100,"confirmed":true}"#] {
             let res = http.call_req(preview_request(body))
@@ -183,7 +236,10 @@ test "the preview accepts inclusive boundaries and never updates history" {
 }
 
 test "access checks precede validation and invalid JSON retains Blood decoding errors" {
-    provide { Demo, vena.Guard(Flags.contract()), Responses } {
+    provide {
+        Demo, std.sys.Clock.Fixed, vena.ApiKeys(test_keys()?), vena.Scoped(test_quota()?),
+        vena.Guard(Flags.contract()), Responses,
+    } {
         let req = http.TestReq.post("$PATH/preview").body_json("{}")
         assert http.call_req(req).status == 401
         let reader = http.TestReq.post("$PATH/preview").bearer("demo-reader").body_json("{}")

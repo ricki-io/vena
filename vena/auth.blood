@@ -1,0 +1,110 @@
+namespace vena
+
+/// A principal, never a credential. Scopes are exact, case-sensitive grants.
+@derive(std.Json)
+pub struct Identity {
+    pub subject: str,
+    pub scopes: Vec<str> = [],
+}
+
+pub fn Identity.can(identity: Identity, scope: str) -> bool {
+    if scope.len() == 0 { return false }
+    for grant in identity.scopes {
+        if grant == scope { return true }
+    }
+    false
+}
+
+/// The same request must resolve consistently for both the guard and handler.
+pub service Authenticator {
+    fn identify(request: http.Request) -> Option<Identity>
+}
+
+@derive(Copy)
+pub enum AuthError { InvalidKey, DuplicateKey, InvalidIdentity, InvalidQuota }
+
+priv struct Record {
+    digest: [u8; 32],
+    identity: Identity,
+}
+
+/// Small immutable-after-setup key store. Only digests are retained by the store.
+pub struct Keyring { priv entries: Vec<Record> }
+
+pub fn Keyring.new() -> Keyring { Keyring { entries: [] } }
+
+priv fn valid_key(key: str) -> bool {
+    if key.len() == 0 || key.len() > 256 { return false }
+    let bytes: [u8] = key
+    for ch in bytes {
+        if (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9')
+            || ch == '-' || ch == '_' || ch == '.' || ch == '~' { continue }
+        return false
+    }
+    true
+}
+
+pub fn Keyring.add(mut ring: Keyring, key: str, move identity: Identity) fails { AuthError } {
+    if !valid_key(key) { fail AuthError.InvalidKey }
+    if identity.subject.trim().len() == 0 || identity.subject.trim() != identity.subject {
+        fail AuthError.InvalidIdentity
+    }
+    for scope in identity.scopes {
+        if scope.trim().len() == 0 || scope.trim() != scope { fail AuthError.InvalidIdentity }
+    }
+    let digest = std.crypto.sha256(key)
+    for entry in ring.entries {
+        if std.crypto.ct_eq(digest, entry.digest) { fail AuthError.DuplicateKey }
+    }
+    ring.entries.push(Record { digest, identity })
+}
+
+/// Check raw header names before any first-value lookup. Reject duplicate headers,
+/// mixed schemes and empty credentials rather than choosing an order of precedence.
+priv fn credential(req: http.Request) -> Option<str> {
+    let bytes = req.rx.view_of()
+    let pos = req.head.headers.off.to_u64()
+    let end = pos + req.head.headers.len.to_u64()
+    if end > bytes.len() { return .None }
+    let found = false
+    let bearer = false
+    while pos < end {
+        let line = http.line_end_of(bytes, pos, end)
+        let colon = http.token_end(bytes, pos, line)
+        let auth = std.bytes.eq_ignore_ascii_case(bytes, pos, colon, "authorization")
+        if auth || std.bytes.eq_ignore_ascii_case(bytes, pos, colon, "x-api-key") {
+            if found { return .None }
+            found = true
+            bearer = auth
+        }
+        pos = line + 2
+    }
+    if !found { return .None }
+    if bearer { req.bearer() } else { req.header("X-API-Key") }
+}
+
+pub fn Keyring.identify(ring: Keyring, request: http.Request) -> Option<Identity> {
+    let key = credential(request) ?? return .None
+    if !valid_key(key) { return .None }
+    let digest = std.crypto.sha256(key)
+    let result: Option<Identity> = .None
+    for entry in ring.entries {
+        if std.crypto.ct_eq(digest, entry.digest) {
+            result = .Some(entry.identity.clone())
+        }
+    }
+    result
+}
+
+pub layer ApiKeys(move ring: Keyring): Authenticator {
+    fn identify(request: http.Request) -> Option<Identity> { ring.identify(request) }
+}
+
+/// Resolve against this request only. Looking up the identity never consumes quota.
+pub fn identity(request: http.Request) -> Identity needs { Authenticator } fails { http.Answered } {
+    Authenticator.identify(request) ?? fail http.Answered { answer: challenge() }
+}
+
+priv fn challenge() -> http.Response {
+    http.Response.status_problem(401).with_header("WWW-Authenticate", "Bearer")
+}

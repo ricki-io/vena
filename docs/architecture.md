@@ -11,7 +11,7 @@ Blood HTTP parser and router
   → Intercept.before       NoCache lets the request through
   → Problems               wraps the inner response
   → Guard                  checks the route and invokes Flags.Policy when needed
-    → DemoAuth             checks the scope against the demo token
+    → Scoped               authenticates via ApiKeys, checks the scope and charges quota
   → Flags.App              decodes inputs and invokes Memory
   ← Problems               normalizes errors
   ← Intercept.after        sets Cache-Control on every application response
@@ -34,7 +34,7 @@ Use `@derive(http.Api, vena.Access)` on a service. [Access](../vena/access.blood
 | Missing access declaration, conflicting declarations, malformed scope | Compile error |
 | Mounted service | Unsupported by the access derive. Operation names can repeat across mounts |
 
-Scope names are case-sensitive strings with no leading or trailing whitespace. Vena does not parse tokens or define a role hierarchy. The [example authorizer](../demo/main.blood) is a test fixture. A real application would validate credentials and decide which scopes they grant.
+Scope names are case-sensitive strings with no leading or trailing whitespace. The [authentication guide](authentication.md) explains the built-in API key registry, per-subject limits and custom providers.
 
 Blood's HTTP derive resolves its own route markers by definition. Vena leaves `@http.get`, `@http.put` and `@http.body` intact so the existing router, generated client and binding rules remain consistent. This keeps the derive independent of private HTTP helpers. The public Vena attribute is `@vena.auth`. There is no `@vena.get` alias.
 
@@ -42,7 +42,10 @@ Blood's HTTP derive resolves its own route markers by definition. Vena leaves `@
 
 | API | Responsibility |
 |---|---|
-| `vena.Authorizer.authorize(scope, request)` | Return `.Allow`, `.Challenge` (401 with a Bearer challenge) or `.Forbid` (403) |
+| `vena.Authorizer.authorize(scope, request)` | Return `.Allow`, `.Challenge` (401), `.Forbid` (403), `.Limited` (429) or `.Unavailable` (503) |
+| `vena.ApiKeys(ring)` | Implement `vena.Authenticator` using an immutable keyring |
+| `vena.identity(request)?` | Resolve this request's identity without spending another token |
+| `vena.Scoped(quota)` | Implement `vena.Authorizer` with exact scopes and a bounded token bucket per subject |
 | `vena.Policy.decide(endpoint, request)` | Lower-level extension point. Supply either the generated policy or a hand-written implementation |
 | `vena.Guard(Service.contract())` | Wrap the matching generated app. Handle 404 and 405, check metadata and apply the policy |
 | `vena.inventory(contract)` | Return one row per endpoint in declaration order for a review snapshot |
