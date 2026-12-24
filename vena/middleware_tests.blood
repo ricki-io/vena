@@ -1,0 +1,86 @@
+namespace vena
+
+priv layer Example: http.App {
+    fn routes(mut builder: http.RouterBuilder) fails { http.RouteConflict } {
+        builder.add(.Get, "/hello", 0)?
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        assert req.header("X-Stop") is .None
+        http.Response.ok("hello").with_header("X-Handler", "called")
+    }
+}
+
+priv layer StopEarly: Middleware {
+    fn before(request: http.Request) -> Option<http.Response> {
+        if request.header("X-Stop") is .Some(_) {
+            return .Some(http.Response.text(429, "private reason").with_header("Retry-After", "30"))
+        }
+        .None
+    }
+
+    fn after(request: http.Request, move response: http.Response) -> http.Response {
+        response.with_added_header("X-After", "called")
+    }
+}
+
+test "before can skip the handler and after still runs exactly once" {
+    provide { Example, StopEarly, Intercept } {
+        let early = http.call_req(http.TestReq.get("/hello").header("X-Stop", "yes"))
+        assert early.status == 429 && !early.has_header("X-Handler")
+        assert early.header("X-After") == .Some("called")
+        assert early.headers_all("X-After").len() == 1
+        let ok = http.call_req(http.TestReq.get("/hello"))
+        assert ok.status == 200 && ok.body_text()? == "hello"
+        assert ok.has_header("X-Handler") && ok.has_header("X-After")
+    }
+}
+
+test "outer Problems converts a middleware rejection and retains retry instructions" {
+    provide { Example, StopEarly, Intercept, Problems } {
+        let res = http.call_req(http.TestReq.get("/hello").header("X-Stop", "yes"))
+        assert res.status == 429 && res.header("Retry-After") == .Some("30")
+        assert res.content_type() == .Some(http.PROBLEM_MEDIA_TYPE)
+        assert res.json<http.ProblemDetails>()?.status == .Some(429)
+        assert !std.text.contains(res.body_text()?, "private reason")
+    }
+}
+
+test "5xx bodies are redacted even when handlers returned problem details" {
+    let res = normalize(http.problem(503, "internal address")
+        .with_header("Content-Encoding", "gzip").with_header("Retry-After", "5"))
+    assert res.status == 503 && res.content_type == http.PROBLEM_MEDIA_TYPE
+    assert res.header("Retry-After") == .Some("5")
+    assert res.header("Content-Encoding") is .None
+    let body = std.bytes.to_str(res.body.as_bytes())?
+    assert !std.text.contains(body, "internal address")
+    assert std.json.decode<http.ProblemDetails>(body)?.status == .Some(503)
+}
+
+test "4xx validation details and successful empty replies are preserved" {
+    let error = normalize(http.problem(422, "missing field"))
+    let body = std.bytes.to_str(error.body.as_bytes())?
+    assert std.json.decode<http.ProblemDetails>(body)?.detail == "missing field"
+    let ok = normalize(http.Response.no_content().with_header("ETag", "v2"))
+    assert ok.status == 204 && ok.body.as_bytes().len() == 0
+    assert ok.header("ETag") == .Some("v2")
+}
+
+priv layer FinalHeaders: Middleware {
+    fn before(request: http.Request) -> Option<http.Response> { .None }
+
+    fn after(request: http.Request, move response: http.Response) -> http.Response {
+        response.with_header("X-Final", "yes")
+    }
+}
+
+test "nested middleware sees the reply after Problems replaces an early error" {
+    provide { Example, StopEarly, Intercept, Problems } {
+        provide { FinalHeaders, Intercept } {
+            let res = http.call_req(http.TestReq.get("/hello").header("X-Stop", "yes"))
+            assert res.status == 429 && res.header("X-Final") == .Some("yes")
+            assert !res.has_header("X-After")
+            assert res.json<http.ProblemDetails>()?.status == .Some(429)
+        }
+    }
+}

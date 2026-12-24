@@ -1,0 +1,108 @@
+namespace vena
+
+/// Implement once per app. The generated policy passes the route's declared scope.
+pub service Authorizer {
+    fn authorize(scope: str, request: http.Request) -> Decision
+}
+
+/// Operation marker used by Access.
+pub trait auth {}
+
+/// Emit a Policy layer for a standalone HTTP service with explicit access rules.
+@deriver(
+    derive_access,
+    outputs: ["layer {T}.Policy"],
+    uses: [auth, Policy, Authorizer, Decision, http.mount, http.get, http.post,
+        http.put, http.patch, http.delete, http.head, http.options, http.query,
+        http.connect, http.trace],
+)
+pub trait Access {}
+
+priv fn invalid(field: str, reason: str) -> std.meta.Refused {
+    std.meta.Refused { field: field.clone(), reason: reason.clone() }
+}
+
+priv fn route_scope(s: std.meta.Schema, op: std.meta.OpSig) -> Option<str> fails { std.meta.Refused } {
+    let name = op.sig.name
+    let scope: Option<str> = .None
+    let is_public = false
+    for attr in op.attrs {
+        let path = std.meta.def_info(s, attr.by).path
+        match path {
+            "http.mount" => fail invalid(name, "vena.Access requires a flat HTTP service")
+            "vena.auth" => {
+                if scope is .Some(_) { fail invalid(name, "duplicate @vena.auth") }
+                if attr.args.len() != 1 || attr.args[0].key != "scope" {
+                    fail invalid(name, "@vena.auth requires one scope argument")
+                }
+                let std.meta.AttrValue.Str { value } = attr.args[0].value else {
+                    fail invalid(name, "scope must be a string")
+                }
+                if value.len() == 0 || value.trim() != value {
+                    fail invalid(name, "scope must be nonempty without surrounding whitespace")
+                }
+                scope = .Some(value.clone())
+            }
+            "http.get" | "http.post" | "http.put" | "http.patch" | "http.delete" |
+            "http.head" | "http.options" | "http.query" | "http.connect" | "http.trace" => {
+                for arg in attr.args {
+                    if arg.key == "public" && arg.value is std.meta.AttrValue.Bool { value: true } {
+                        is_public = true
+                    }
+                }
+            }
+            _ => ()
+        }
+    }
+    if is_public && scope is .Some(_) { fail invalid(name, "public routes cannot require @vena.auth") }
+    if !is_public && scope is .None { fail invalid(name, "declare @vena.auth or public: true") }
+    scope
+}
+
+priv fn access_plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused } {
+    let std.meta.DefInfo { name, shape, .. } = std.meta.def_info(s, s.target)
+    let std.meta.DefShape.Service { ops, attrs, .. } = shape else {
+        fail invalid("", "vena.Access requires a service")
+    }
+    let marker = std.meta.declared_use(s, "vena.auth")?
+    for attr in attrs {
+        if attr.by.id == marker.id { fail invalid("", "@vena.auth belongs on an operation") }
+    }
+    let policy = std.meta.declared_use(s, "vena.Policy")?
+    let authorizer = std.meta.declared_use(s, "vena.Authorizer")?
+    let decision = std.meta.declared_use(s, "vena.Decision")?
+    let b = std.meta.builder(s)
+    let need = std.meta.push_ty(mut b, std.meta.TyNode.Named { def: authorizer, args: [] })
+    let endpoint = std.meta.param(mut b, 0)
+    let operation = std.meta.push_expr(mut b, .Field { base: endpoint, field: "operation" })
+    let arms: Vec<std.meta.MatchArm> = []
+    for op in ops {
+        let scope = route_scope(s, op)? ?? continue
+        let pat = std.meta.push_pat(mut b, .Str { value: op.sig.name.clone() })
+        let value = std.meta.push_expr(mut b, .Str { value: move scope })
+        let request = std.meta.param(mut b, 1)
+        let call = std.meta.push_expr(mut b, .Call {
+            callee: authorizer, type_args: [], has_member: true, member: "authorize",
+            args: [std.meta.read_arg(value), std.meta.read_arg(request)],
+        })
+        arms.push(std.meta.arm(mut b, pat, call))
+    }
+    // Guard bypasses the policy for public endpoints. Unknown operations must fail closed.
+    let other = std.meta.push_pat(mut b, .Wildcard)
+    let deny = std.meta.push_expr(mut b, .EnumInit {
+        ty: decision, type_args: [], variant: "Forbid", fields: [],
+    })
+    arms.push(std.meta.arm(mut b, other, deny))
+    let body = std.meta.push_expr(mut b, .Match { scrutinee: operation, arms })
+    let layer_item = std.meta.Item.Layer {
+        name: "${name}.Policy", params: [], needs: [need], target: .Some(policy),
+        ops: [std.meta.ImplFn { name: "decide", overflow: .Default, body }],
+    }
+    std.meta.DerivePlan.Items { types: b.types, pats: b.pats, exprs: b.exprs, items: [layer_item] }
+}
+
+pub fn derive_access(s: std.meta.Schema) -> std.meta.DerivePlan {
+    try { access_plan(s)? } catch {
+        std.meta.Refused { field, reason } => .Refuse { field, reason }
+    }
+}

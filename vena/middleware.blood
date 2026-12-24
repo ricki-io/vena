@@ -1,0 +1,49 @@
+namespace vena
+
+/// Provide a Middleware and Intercept together in the same scope.
+/// A response from before skips the inner App. Both paths pass through after.
+pub service Middleware {
+    fn before(request: http.Request) -> Option<http.Response>
+    fn after(request: http.Request, move response: http.Response) -> http.Response
+}
+
+pub layer Intercept: http.App needs { http.App, Middleware } {
+    fn routes(mut builder: http.RouterBuilder) fails { http.RouteConflict } {
+        http.App.routes(mut builder)?
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        let response = match Middleware.before(req) {
+            .Some(early) => early
+            .None => http.App.handle(mut req)
+        }
+        Middleware.after(req, move response)
+    }
+}
+
+/// Keep successful replies and existing client problems, including validation extensions.
+/// Never copy a server error body or stale representation headers into a replacement.
+pub fn normalize(move response: http.Response) -> http.Response {
+    if response.status < 400 { return response }
+    if response.status < 500 && response.content_type == http.PROBLEM_MEDIA_TYPE {
+        return response
+    }
+    let result = http.Response.status_problem(response.status)
+    for name in ["Allow", "WWW-Authenticate", "Retry-After", "Cache-Control", "Vary"] {
+        if response.header(name) is .Some(value) {
+            result = result.with_header(name, value)
+        }
+    }
+    result
+}
+
+/// Wrap any App, including manual handlers and short-circuiting middleware.
+pub layer Problems: http.App needs { http.App } {
+    fn routes(mut builder: http.RouterBuilder) fails { http.RouteConflict } {
+        http.App.routes(mut builder)?
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        normalize(http.App.handle(mut req))
+    }
+}

@@ -6,7 +6,7 @@ pub struct Flag { key: str, enabled: bool }
 @derive(Copy, std.Json)
 pub struct Change { enabled: bool }
 
-@derive(http.Api)
+@derive(http.Api, vena.Access)
 @http.api(prefix: "/v1", summary: "Feature flags")
 pub service Flags {
     /// Read the current value of a flag.
@@ -16,20 +16,22 @@ pub service Flags {
     /// Set a flag and record changes.
     @http.put(path: "/flags/{key}")
     @http.body(change)
+    @vena.auth(scope: "flags.write")
     fn update(key: str, change: Change) -> Flag fails { std.NotFound }
 
     /// Read a flag's value history, oldest first.
     @http.get(path: "/flags/{key}/history")
+    @vena.auth(scope: "flags.history")
     fn history(key: str) -> Vec<Flag> fails { std.NotFound }
 }
 
 // Deliberately fake credentials for local experiments only.
-layer DemoPolicy: vena.Policy {
-    fn decide(endpoint: http.EndpointContract, request: http.Request) -> vena.Decision {
+layer DemoAuth: vena.Authorizer {
+    fn authorize(scope: str, request: http.Request) -> vena.Decision {
         let token = request.bearer() ?? return .Challenge
         if token == "demo-editor" { return .Allow }
         if token != "demo-reader" { return .Challenge }
-        if endpoint.operation == "history" { .Allow } else { .Forbid }
+        if scope == "flags.history" { .Allow } else { .Forbid }
     }
 }
 
@@ -57,10 +59,26 @@ layer Memory: Flags {
     }
 }
 
+// Registered on the outside so even a denied request gets the same cache policy.
+layer NoCache: vena.Middleware {
+    fn before(request: http.Request) -> Option<http.Response> { .None }
+
+    fn after(request: http.Request, move response: http.Response) -> http.Response {
+        response.with_header("Cache-Control", "no-store")
+    }
+}
+
+bundle Demo = { Memory, Flags.App, DemoAuth, Flags.Policy }
+bundle Responses = { vena.Problems, NoCache, vena.Intercept }
+
+priv const PORT: u16 = 8080
+priv const BODY_LIMIT: u64 = 16 * 1024
+
 pub fn main() fails { std.sys.IoError, http.RouteConflict } {
-    provide { std.sys.Host, Memory, Flags.App, DemoPolicy, vena.Guard(Flags.contract()) } {
+    provide { std.sys.Host, Demo, vena.Guard(Flags.contract()), Responses } {
         std.sys.Stdio.eprintln(vena.inventory(Flags.contract()))
-        std.sys.Stdio.eprintln("http://127.0.0.1:8080/v1/flags/beta")
-        http.serve(8080)?
+        std.sys.Stdio.eprintln("http://127.0.0.1:$PORT/v1/flags/beta")
+        let options = http.ServeOptions { config: http.Config { max_body: BODY_LIMIT } }
+        http.serve_with(PORT, options, { _ => .Continue })?
     }
 }
