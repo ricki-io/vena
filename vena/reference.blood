@@ -18,6 +18,7 @@ priv fn page(path: [u8], document: str, landing: bool) -> Option<http.Response> 
     if std.bytes.eq(path, "/mark.svg") { return .Some(asset("mark.svg", "image/svg+xml")) }
     if std.bytes.eq(path, "/inter.woff2") { return .Some(asset("inter.woff2", "font/woff2")) }
     if landing {
+        if std.bytes.eq(path, "/task-example.json") { return .Some(asset("task-example.json", "application/json")) }
         if std.bytes.eq(path, "/guide") || std.bytes.eq(path, "/guide/") { return .Some(asset("guide.html", "text/html; charset=utf-8")) }
         if std.bytes.eq(path, "/guide.css") { return .Some(asset("guide.css", "text/css")) }
         if std.bytes.eq(path, "/guide.js") { return .Some(asset("guide.js", "text/javascript")) }

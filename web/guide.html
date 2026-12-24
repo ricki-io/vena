@@ -13,7 +13,7 @@
   <a class="skip" href="#content">Skip to guide</a>
   <header><div class="frame"><a class="brand" href="/"><img src="/mark.svg" width="32" height="32" alt="">Vena</a>
     <span>Developer guide</span><a class="repo" href="https://github.com/ricki-io/vena">GitHub ↗</a>
-    <a class="button" href="/docs">API reference →</a>
+    <a class="button" href="https://vena.tokyocrew.com/docs">API reference →</a>
   </div></header>
   <div class="frame layout">
     <aside><label for="filter">Browse the guide</label>
@@ -34,8 +34,8 @@
 export PATH="$HOME/.local/bin:$PATH"
 vena --version</code></pre>
         <h2>Start a new API</h2>
-        <pre><code>vena new books-api
-cd books-api
+        <pre><code>vena new tasks-api
+cd tasks-api
 vena make route Hello --public
 vena test
 vena dev --port 9000</code></pre>
@@ -52,7 +52,7 @@ fn show_task(id: i64) -&gt; Task
     fails { std.NotFound, http.Answered }</code></pre>
         <h2>Choose access explicitly</h2>
         <p>Use <code>public: true</code> on the HTTP attribute for a public route. For a protected route use one named scope. Missing or conflicting declarations fail compilation.</p>
-        <p>With the starter prefix, this example responds at <code>/v1/tasks/{id}</code>. Check the exact paths with <code>vena routes</code>.</p>
+        <p>See <a href="https://vena.tokyocrew.com/docs#show_task">the example response</a> for <code>GET /v1/tasks/{id}</code>. Check the exact paths with <code>vena routes</code>.</p>
       </article>
       <article id="controllers">
         <h1>Controllers</h1>
@@ -137,7 +137,7 @@ VENA_DEBUG=false VENA_PORT=9000 ./.blood/server</code></pre>
       <article id="cli">
         <h1>CLI reference</h1>
         <p>Run commands inside the project directory. The installed <code>vena</code> command and the project’s <code>./bin/vena</code> use the same Blood CLI.</p>
-        <pre><code>vena new books-api --vendor
+        <pre><code>vena new tasks-api --vendor
 vena make route Hello --public
 vena make resource Task --api
 vena make controller Book

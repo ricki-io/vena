@@ -47,15 +47,15 @@ async function run() {
   elapsed.textContent = '';
   const start = performance.now();
   try {
-    const res = await fetch('/v1/flags/beta',{cache:'no-store'});
+    const res = await fetch(select('.endpoint').dataset.example,{cache:'no-store'});
     display(JSON.stringify(await res.json(), null, 2));
     status.classList.toggle('bad', !res.ok);
-    status.textContent = res.status + ' ' + res.statusText;
+    status.textContent = res.status + ' ' + (res.statusText || (res.ok ? 'OK' : 'Error'));
     elapsed.textContent = Math.ceil(performance.now()-start) + ' ms';
   } catch {
     status.classList.add('bad');
     status.textContent = 'Unavailable';
-    display('Start the Vena demo and try again.');
+    display('Could not load the sample task. Try again.');
   } finally { button.disabled = false; }
 }
 select('#run').onclick = run;

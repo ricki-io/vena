@@ -101,7 +101,7 @@ From the framework checkout, inspect the routes and start the development server
 ./bin/vena dev
 ```
 
-Open the [Vena landing page](http://127.0.0.1:8080/) to run a live read. The [developer guide](http://127.0.0.1:8080/guide) covers installation through deployment. The [API reference](http://127.0.0.1:8080/docs) lets you edit requests and inspect real responses. Export the same document without starting a server using `./bin/vena openapi > openapi.json`.
+Open the [Vena landing page](http://127.0.0.1:8080/) to explore a sample Tasks API request. The [developer guide](http://127.0.0.1:8080/guide) covers installation through deployment. The [local feature-flag reference](http://127.0.0.1:8080/docs) lets you edit requests and inspect real responses. Export the same document without starting a server using `./bin/vena openapi > openapi.json`.
 
 The first dependency fetch uses GitHub. The demo binds to loopback on port 8080 by default. To persist changes across restarts, set `VENA_DATABASE_URL` to a **dedicated local PostgreSQL database** before starting the demo. Startup applies migrations automatically. See [PostgreSQL and the query builder](docs/database.md) for setup, transactions and a disposable integration test.
 

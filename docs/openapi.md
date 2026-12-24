@@ -1,6 +1,6 @@
 # OpenAPI and the interactive reference
 
-Start the demo from the Vena workspace root with `./bin/vena dev`. The [landing page](http://127.0.0.1:8080/) runs a public GET against the demo. The [reference](http://127.0.0.1:8080/docs) reads [the current OpenAPI document](http://127.0.0.1:8080/openapi.json) from that same server. New projects show their own reference at both `/` and `/docs`.
+Start the demo from the Vena workspace root with `./bin/vena dev`. The [landing page](http://127.0.0.1:8080/) shows a read-only [Tasks API](../examples/tasks/README.md) example. Its documentation links open the public Tasks reference. The [local demo reference](http://127.0.0.1:8080/docs) reads [the current OpenAPI document](http://127.0.0.1:8080/openapi.json) from that same server. New projects show their own reference at both `/` and `/docs`.
 
 ## Try the demo
 
