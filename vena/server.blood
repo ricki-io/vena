@@ -11,3 +11,26 @@ pub fn server_port(value: Option<std.bytes.Bytes>) -> u16 fails { InvalidPort } 
     if number == 0 || number > 65535 { fail InvalidPort {} }
     number.to_u16()
 }
+
+/// On Linux a just-exited server can briefly retain the listener during
+/// asynchronous I/O teardown. Retry only the bind, never a running handler.
+priv fn bind_loopback(port: u16) -> std.os.Fd needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
+    let tries: u64 = 0
+    loop {
+        match (try http.listen(port)) {
+            .Ok(fd) => return fd,
+            .Err(e) => {
+                if e.kind != (std.sys.IoKind.Other { code: std.os.EADDRINUSE }) || tries >= 20 { fail e }
+                tries += 1
+                std.sys.Clock.sleep(std.time.millis(50))
+            }
+        }
+    }
+}
+
+pub fn serve_loopback(port: u16, options: http.ServeOptions)
+    needs { http.App, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError, http.RouteConflict } {
+    let listener = bind_loopback(port)?
+    defer { std.sys.Net.close(move listener) ?? () }
+    http.serve_on(listener, options, { _ => .Continue })?
+}

@@ -155,7 +155,7 @@ fn serve(move ring: vena.Keyring, config: vena.ServerConfig) needs {
         std.sys.Stdio.eprintln(vena.inventory(Flags.contract()))
         std.sys.Stdio.eprintln("http://127.0.0.1:$port/")
         let options = http.ServeOptions { config: http.Config { max_body: config.max_body } }
-        http.serve_with(port, options, { _ => .Continue })?
+        vena.serve_loopback(port, options)?
     }
 }
 

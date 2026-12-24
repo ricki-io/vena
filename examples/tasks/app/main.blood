@@ -22,7 +22,7 @@ fn serve(config: vena.ServerConfig) needs {
     } {
         std.sys.Stdio.eprintln("http://127.0.0.1:$port/docs")
         let options = http.ServeOptions { config: http.Config { max_body: config.max_body } }
-        http.serve_with(port, options, { _ => .Continue })?
+        vena.serve_loopback(port, options)?
     }
 }
 
