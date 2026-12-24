@@ -38,7 +38,7 @@ pub struct $name {
 }"),
         "migration" => {
             let table = (try std.text.strip_prefix(stem, "create_")).ok() ?? stem.clone()
-            ("migrations", "// Review the SQL and register this migration in version order.
+            ("migrations", "// Review the SQL and the corresponding rollback before applying.
 pub fn migration_$stem() -> sql.Migration {
     sql.Migration {
         version: $version,
@@ -53,20 +53,28 @@ pub fn migration_$stem() -> sql.Migration {
 
 fn generate(app: Project, args: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock }
     fails { std.sys.IoError } {
-    if args.len() != 3 { fail invalid("make <kind> <Name>") }
+    let route = args.len() == 4 && args[1] == "route" && args[3] == "--public"
+    let api = args.len() == 4 && args[1] == "resource" && args[3] == "--api"
+    if args.len() != 3 && !route && !api { fail invalid("make <kind> <Name>") }
     let name = args[2]
     let chars: [u8] = name
     if !valid_name(name, false) || !upper(chars[0]) || std.text.contains(name, "_") {
         fail invalid("use a PascalCase name with only ASCII letters and digits")
     }
+    if route { return public_route(app, name)? }
+    if args[1] == "route" { fail invalid("explicitly mark a new GET route with --public") }
+    if args[1] == "resource" { return resource(app, name)? }
     let stem = snake(name)
     let (dir, body) = source(args[1], name, stem, std.sys.Clock.wall().ns / 1000)?
     let relative = "${app.member}/$dir/$stem.blood"
     let path = "${app.root}/$relative"
     std.sys.Fs.make_dir_all(parent(path))?
+    let text = "namespace ${app.member}\n\n$body\n"
+    if args[1] == "migration" && app.member == "app" {
+        return register_migration(app, path, text, stem)?
+    }
     let fd = std.sys.Fs.open(path, .CreateNew)?
     defer { let _ = (try std.sys.Fs.close(move fd)).ok() }
-    let text = "namespace ${app.member}\n\n$body\n"
     std.sys.Fs.write_all(fd, text)?
     std.sys.Stdio.eprintln("Created $relative")
     0

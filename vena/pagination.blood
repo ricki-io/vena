@@ -1,0 +1,16 @@
+namespace vena
+
+/// Limit the size and maximum offset before doing any arithmetic.
+pub fn Table.page(move q: Table, page: Option<i64>, per_page: Option<i64>) -> Table fails { http.Answered } {
+    let n = page ?? 1
+    let size = per_page ?? 20
+    if n < 1 || n > 1000000 || size < 1 || size > 100 {
+        fail http.Answered { answer: http.Response.status_problem(400) }
+    }
+    q.offset = .Some((n - 1) * size)
+    q.limit(size)
+}
+
+pub fn Table.find(move q: Table, id: i64) -> Table {
+    q.where_eq("id", id)
+}

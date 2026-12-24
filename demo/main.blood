@@ -150,7 +150,7 @@ fn serve(move ring: vena.Keyring, config: vena.ServerConfig) needs {
     provide {
         Api, vena.ApiKeys(move ring), vena.Scoped(move quota),
         vena.Guard(Flags.contract()), vena.Reference(specification(), true), Responses,
-        vena.RequestLog(config.log_requests),
+        vena.Debug(config.debug), vena.RequestLog(config.log_requests),
     } {
         std.sys.Stdio.eprintln(vena.inventory(Flags.contract()))
         std.sys.Stdio.eprintln("http://127.0.0.1:$port/")

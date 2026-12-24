@@ -1,0 +1,22 @@
+namespace app
+
+fn migrations() -> Vec<vena.Step> {
+    [
+        // vena:migrations
+    ]
+}
+
+fn seeds() -> Vec<sql.Query> {
+    [
+        // vena:seeds
+    ]
+}
+
+fn manage(action: str) needs { sql.Db, std.sys.Stdio } fails { sql.Error } {
+    match action {
+        "--migrate" => std.sys.Stdio.eprintln("Applied ${vena.migrate(migrations())?} migrations"),
+        "--rollback" => std.sys.Stdio.eprintln("Rolled back migration ${vena.rollback(migrations())?}"),
+        "--seed" => std.sys.Stdio.eprintln("Seeded ${vena.seed(seeds())?} rows"),
+        _ => fail sql.Error.Usage,
+    }
+}

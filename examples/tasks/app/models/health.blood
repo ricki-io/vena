@@ -1,0 +1,4 @@
+namespace app
+
+@derive(std.Json, vena.Schema)
+pub struct Health { service: str, status: str }

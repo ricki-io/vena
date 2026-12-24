@@ -6,4 +6,5 @@ pub service Api {
     /// Check that the service is running.
     @http.get(path: "/health", public: true)
     fn health() -> Health
+    // vena:routes
 }

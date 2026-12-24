@@ -27,3 +27,17 @@ test "project discovery rejects a directory outside an application" {
         assert (try project()) is .Err(_)
     }
 }
+
+test "a generation conflict restores earlier edits" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("existing", "original")?
+        let edits = [
+            Edit { path: "existing", before: .Some("original"), after: "changed" },
+            Edit { path: "created", before: .None, after: "new" },
+            Edit { path: "existing", before: .None, after: "conflict" },
+        ]
+        assert (try apply_edits(edits)) is .Err(_)
+        assert read_text("existing")? == "original"
+        assert !std.sys.Fs.exists("created")?
+    }
+}

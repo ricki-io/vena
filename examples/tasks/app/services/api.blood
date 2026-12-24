@@ -1,0 +1,37 @@
+namespace app
+
+@derive(http.Api, vena.Access)
+@http.api(prefix: "/v1", summary: "Tasks API")
+pub service Api {
+    /// Check that the service is running.
+    @http.get(path: "/health", public: true)
+    fn health() -> Health
+    /// List tasks with optional page, per_page and done filters.
+    @http.get(path: "/tasks")
+    @vena.auth(scope: "tasks.read")
+    fn list_tasks(page: Option<i64>, per_page: Option<i64>, done: Option<bool>) -> Vec<Task> fails { std.NotFound, http.Answered }
+
+    /// Fetch one Task.
+    @http.get(path: "/tasks/{id}")
+    @vena.auth(scope: "tasks.read")
+    fn show_task(id: i64) -> Task fails { std.NotFound, http.Answered }
+
+    /// Create a Task.
+    @http.post(path: "/tasks", status: 201)
+    @http.body(input)
+    @vena.auth(scope: "tasks.write")
+    fn create_task(input: TaskInput) -> Task fails { std.NotFound, http.Answered }
+
+    /// Replace a Task.
+    @http.put(path: "/tasks/{id}")
+    @http.body(input)
+    @vena.auth(scope: "tasks.write")
+    fn update_task(id: i64, input: TaskInput) -> Task fails { std.NotFound, http.Answered }
+
+    /// Delete a Task and return the deleted record.
+    @http.delete(path: "/tasks/{id}")
+    @vena.auth(scope: "tasks.write")
+    fn delete_task(id: i64) -> Task fails { std.NotFound, http.Answered }
+
+    // vena:routes
+}

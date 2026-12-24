@@ -76,7 +76,7 @@ priv fn populate(home: str, blood: str, path: str, name: str, source: str) needs
         std.sys.Fs.make_dir_all("$path/$dir")?
     }
     for file in ["workspace.blood", "README.md", ".env.example", "app/package.blood",
-        "app/main.blood", "app/services/api.blood", "app/main_tests.blood", "app/controllers/health.blood",
+        "app/main.blood", "app/database.blood", "app/services/api.blood", "app/main_tests.blood", "app/controllers/health.blood", "app/controllers/handlers.blood",
         "app/models/health.blood", "app/middleware/access.blood", "app/migrations/README.md"] {
         let template = read_text("$starter/$file")?
         let content = std.text.replace(template, "__PROJECT__", name)
@@ -89,6 +89,10 @@ priv fn populate(home: str, blood: str, path: str, name: str, source: str) needs
         std.sys.write_text("$path/$file", content)?
     }
     sources("$home/cli/src", "$path/cli/src")?
+    std.sys.Fs.make_dir_all("$path/cli/templates")?
+    for part in ["model", "controller", "migration", "test", "routes", "handlers"] {
+        copy("$home/cli/templates/$part.tpl", "$path/cli/templates/$part.tpl")?
+    }
     copy("$home/cli/workspace.blood", "$path/cli/workspace.blood")?
     copy("$home/bin/vena", "$path/bin/vena")?
     for asset in ["docs.html", "docs.js", "styles.css", "inter.woff2", "Inter-LICENSE.txt", "mark.svg"] {

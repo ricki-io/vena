@@ -1,20 +1,56 @@
 namespace vena
 
-/// Log the registered pattern only. Path values, headers, queries and bodies
-/// can contain secrets. Unmatched requests get a fixed label.
+@derive(std.Json)
+priv struct Event {
+    request_id: str, method: str, route: str, status: u16, elapsed_us: u64,
+}
+
+/// Record only server-owned patterns. Keep credentials, paths and bodies out of logs.
 pub layer RequestLog(enabled: bool): http.App needs { http.App, std.sys.Clock, std.sys.Stdio } {
+    let count: std.sync.Shared<std.sync.Mutex<u64>> = std.sync.Shared.new_mutex<u64>(0)
+
     fn routes(mut builder: http.RouterBuilder) fails { http.RouteConflict } {
         http.App.routes(mut builder)?
     }
 
     fn handle(mut req: http.Request) -> http.Response {
-        if !enabled { return http.App.handle(mut req) }
         let start = std.sys.Clock.now()
+        let serial = std.sync.Shared.with_mutex(count, { mut value => value += 1; value })
+        let id = "v-$start-$serial"
         let method = http.method_name(req.method())
         let pattern = if req.match_status == 200 { req.pattern.clone() } else { "<unmatched>" }
         let res = http.App.handle(mut req)
-        let micros = (std.sys.Clock.now() - start) / 1000
-        std.sys.Stdio.eprintln("$method $pattern ${res.status} ${micros}us")
-        res
+        if enabled {
+            let item = Event {
+                request_id: id.clone(), method: method.clone(), route: pattern.clone(),
+                status: res.status, elapsed_us: (std.sys.Clock.now() - start) / 1000,
+            }
+            std.sys.Stdio.eprintln(std.json.encode(item))
+        }
+        res.with_header("X-Request-ID", id)
+    }
+}
+
+/// Opt-in browser diagnostics. API clients keep their problem+json responses.
+pub layer Debug(enabled: bool): http.App needs { http.App } {
+    fn routes(mut builder: http.RouterBuilder) fails { http.RouteConflict } {
+        http.App.routes(mut builder)?
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        let html = enabled && req.method() is .Get && std.text.contains(req.header("Accept") ?? "", "text/html")
+        let res = http.App.handle(mut req)
+        if !html || (res.status != 404 && res.status != 500) { return res }
+        let hint = if res.status == 404 {
+            "Check the path and method with <code>vena routes</code>. If the route exists, check the resource ID."
+        } else {
+            "Check your application logs and database connection. Run <code>vena migrate</code> if your local schema is missing."
+        }
+        let body = "<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content='width=device-width, initial-scale=1'><title>Vena · ${res.status}</title>
+<style>body{margin:12vh auto;padding:24px;max-width:640px;font:18px/1.6 system-ui;color:#19191b;background:#fbfaf7}b,a{color:#bd1827}h1{font-size:clamp(36px,7vw,68px);line-height:1.04;letter-spacing:-.05em}code{background:#ecebe6;padding:3px 6px}</style>
+<b>Vena / Development</b><h1>${res.status} ${http.reason(res.status)}</h1><p>$hint</p><a href='/docs'>View API reference →</a></html>"
+        http.Response.text(res.status, body).with_content_type("text/html; charset=utf-8")
+            .with_header("Cache-Control", "no-store").with_header("Vary", "Accept")
+            .with_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'")
     }
 }

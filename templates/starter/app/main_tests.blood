@@ -1,7 +1,7 @@
 namespace app
 
 test "health is public and returns the service name" {
-    provide { App, vena.Guard(Api.contract()), vena.Problems, http.Call.Loopback } {
+    provide { sql.Recorder(.Postgres), Deny, App, vena.Guard(Api.contract()), vena.Problems, http.Call.Loopback } {
         let api = Api.Client { base: "http://local" }
         let health = api.health()?
         assert health.status == "ok" && health.service == "__PROJECT__"
@@ -9,7 +9,7 @@ test "health is public and returns the service name" {
 }
 
 test "unknown paths return a problem" {
-    provide { App, vena.Guard(Api.contract()), vena.Problems } {
+    provide { sql.Recorder(.Postgres), Deny, App, vena.Guard(Api.contract()), vena.Problems } {
         let res = http.call_req(http.TestReq.get("/missing"))
         assert res.status == 404 && res.json<http.ProblemDetails>()?.status == .Some(404)
     }

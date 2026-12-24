@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Developer guide · Vena</title>
+  <link rel="icon" href="/mark.svg">
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/guide.css">
+  <script defer src="/guide.js"></script>
+</head>
+<body>
+  <a class="skip" href="#content">Skip to guide</a>
+  <header><div class="frame"><a class="brand" href="/"><img src="/mark.svg" width="32" height="32" alt="">Vena</a>
+    <span>Developer guide</span><a class="repo" href="https://github.com/ricki-io/vena">GitHub ↗</a>
+    <a class="button" href="/docs">API reference →</a>
+  </div></header>
+  <div class="frame layout">
+    <aside><label for="filter">Browse the guide</label>
+      <input id="filter" type="search" placeholder="Find a topic…" autocomplete="off">
+      <nav aria-label="Guide chapters"></nav>
+      <p id="empty" hidden>No matching chapters</p>
+      <select aria-label="Guide chapter" id="chapters"></select>
+    </aside>
+    <main id="content" tabindex="-1">
+      <div id="progress">Vena 0.1.0</div>
+      <article id="start">
+        <h1>Getting <em>started</em></h1>
+        <p>Build a small API in Blood, add your first route and send it a request. You can do all three without a database.</p>
+        <h2>Install Vena</h2>
+        <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.22">Blood 0.0.22</a> and Git. On macOS or Linux, install from the release tag or unpack a <a href="https://github.com/ricki-io/vena/releases/tag/v0.1.0">native package</a> and run <code>sh install.sh</code> there.</p>
+        <pre><code>git clone --branch v0.1.0 https://github.com/ricki-io/vena.git
+(cd vena &amp;&amp; sh install.sh)
+export PATH="$HOME/.local/bin:$PATH"
+vena --version</code></pre>
+        <h2>Start a new API</h2>
+        <pre><code>vena new books-api
+cd books-api
+vena make route Hello --public
+vena test
+vena dev --port 9000</code></pre>
+        <p>In another terminal, ask the server for its greeting.</p>
+        <pre><code>curl http://127.0.0.1:9000/v1/hello</code></pre>
+        <p>Change the return value in <code>app/controllers/hello.blood</code>. Vena keeps the previous server available during compilation. Repeat the request to see your edit.</p>
+      </article>
+      <article id="routing">
+        <h1>Routing</h1>
+        <p>Declare a typed operation in <code>app/services/api.blood</code>. Blood generates the router, client and contract. Vena checks the access rule at compile time.</p>
+        <pre><code>@http.get(path: "/tasks/{id}")
+@vena.auth(scope: "tasks.read")
+fn show_task(id: i64) -&gt; Task
+    fails { std.NotFound, http.Answered }</code></pre>
+        <h2>Choose access explicitly</h2>
+        <p>Use <code>public: true</code> on the HTTP attribute for a public route. For a protected route use one named scope. Missing or conflicting declarations fail compilation.</p>
+        <p>With the starter prefix, this example responds at <code>/v1/tasks/{id}</code>. Check the exact paths with <code>vena routes</code>.</p>
+      </article>
+      <article id="controllers">
+        <h1>Controllers</h1>
+        <p>Generate five authenticated endpoints with a model, input validation, controller, migration, seed and tests. Start from a fresh project.</p>
+        <pre><code>vena make resource Task --api
+vena routes
+vena test</code></pre>
+        <p>Vena writes the route declarations, handler bindings and schema registrations. Edit <code>app/controllers/task.blood</code> for behavior and <code>app/models/task.blood</code> for fields.</p>
+        <h2>Follow a request</h2>
+        <p>The generated policy checks access first. Blood decodes the path, query and JSON input. The handler calls the controller, which validates the input and uses a parameterized query. A missing row returns 404.</p>
+        <p>Keep the <code>// vena:</code> markers for subsequent generators. Set up <a href="#database">PostgreSQL</a> and <a href="#authentication">API keys</a> before starting the server.</p>
+      </article>
+      <article id="middleware">
+        <h1>Middleware</h1>
+        <p>Use an interceptor to inspect requests before dispatch and modify outgoing responses. Generate the hooks with <code>vena make middleware Audit</code>.</p>
+        <pre><code>fn after(request: http.Request, move response: http.Response)
+    -&gt; http.Response {
+    response.with_header("Cache-Control", "no-store")
+}</code></pre>
+        <p>Add <code>Audit, vena.Intercept</code> after the layers you want to wrap in the server’s provider list. Return <code>.None</code> from <code>before</code> to continue or a response to stop dispatch.</p>
+        <h2>Trace a request</h2>
+        <p>Every application response carries an <code>X-Request-ID</code>. Set <code>VENA_LOG=true</code> to record it with the method, route pattern, status and elapsed microseconds in JSON.</p>
+      </article>
+      <article id="authentication">
+        <h1>Authentication</h1>
+        <p>Generated resources require two distinct API keys. Generate your own opaque values and store them in the project’s ignored <code>.env</code> file.</p>
+        <pre><code>VENA_READER_KEY=replace-with-a-private-reader-key
+VENA_EDITOR_KEY=replace-with-a-different-editor-key</code></pre>
+        <p>The reader has <code>tasks.read</code>. The editor has read and write scopes. Use a Bearer token or an <code>X-API-Key</code> header. Never send both.</p>
+        <h2>Check a denial</h2>
+        <p>A missing or invalid key returns 401. A valid reader attempting to create a task receives 403. Permissions are checked before the request body is decoded. Add any record ownership checks in your controller.</p>
+      </article>
+      <article id="validation">
+        <h1>Validation</h1>
+        <p>Keep input constraints alongside their JSON type. The same rules describe the request in your OpenAPI document.</p>
+        <pre><code>@derive(std.Json, vena.Schema, vena.Validate)
+pub struct TaskInput {
+    @vena.Validate(required: true, max_len: 160)
+    pub title: str = "",
+    pub done: bool = false,
+}</code></pre>
+        <p>Call <code>vena.validate(input)?</code> before writing a row. Blank or overlong titles produce a 422 problem response with individual field errors.</p>
+        <h2>Cross-field checks</h2>
+        <p>Use <code>vena.errors(input)</code>, add issues with <code>issues.add(field, code, message)</code> and call <code>issues.finish()?</code> once.</p>
+      </article>
+      <article id="database">
+        <h1>Database</h1>
+        <p>Connect your generated resource to a dedicated local PostgreSQL database. Configure the two <a href="#authentication">API keys</a> and the database URL in <code>.env</code>.</p>
+        <pre><code>VENA_DATABASE_URL=postgres://localhost:5432/vena_tasks?sslmode=disable</code></pre>
+        <p>With local PostgreSQL running, create the database once and apply the generated migration.</p>
+        <pre><code>createdb vena_tasks
+vena migrate
+vena db seed
+vena dev</code></pre>
+        <h2>Read a page</h2>
+        <p>Set <code>READER</code> in your shell to your reader key. Results are ordered by ID. Page numbers start at 1 and page sizes range from 1 to 100.</p>
+        <pre><code>curl -H "Authorization: Bearer $READER" \
+  'http://127.0.0.1:8080/v1/tasks?done=false&amp;page=1&amp;per_page=10'</code></pre>
+        <h2>Reverse a migration</h2>
+        <p>Review the inverse SQL and back up your data first. <code>vena migrate rollback --yes</code> reverses the latest matching migration in a transaction. The generated inverse drops the table and deletes its data. Run only one migrator at a time.</p>
+      </article>
+      <article id="testing">
+        <h1>Testing</h1>
+        <p>Exercise handlers in process using Blood’s loopback client. Generated tests check the health endpoint, route protection and validation without a running database.</p>
+        <pre><code>vena check
+vena test
+vena openapi &gt; openapi.json</code></pre>
+        <h2>Verify persistence</h2>
+        <p>In the framework checkout, run these checks as a non-root user with the PostgreSQL server tools and curl on PATH. The second command starts a temporary database and verifies CRUD, filtering, migrations and rollback.</p>
+        <pre><code>sh scripts/check.sh
+sh scripts/check-postgres.sh</code></pre>
+      </article>
+      <article id="deployment">
+        <h1>Deployment</h1>
+        <p>Vena 0.1.0 is experimental. Use the optimized executable for local evaluation. The server listens on loopback.</p>
+        <pre><code>vena build --release
+VENA_DEBUG=false VENA_PORT=9000 ./.blood/server</code></pre>
+        <p>Run it from the project directory with <code>web/</code> alongside it. Use environment variables for secrets. For generated resources, migrate your database before starting the server.</p>
+        <h2>Before wider access</h2>
+        <p>Keep development error pages disabled, review public documentation endpoints and replace all demo credentials. Blood is pre-alpha. The example configuration is intended for local development.</p>
+      </article>
+      <article id="cli">
+        <h1>CLI reference</h1>
+        <p>Run commands inside the project directory. The installed <code>vena</code> command and the project’s <code>./bin/vena</code> use the same Blood CLI.</p>
+        <pre><code>vena new books-api --vendor
+vena make route Hello --public
+vena make resource Task --api
+vena make controller Book
+vena make model Book
+vena make middleware Audit
+vena make migration CreateBooks</code></pre>
+        <p>Run <code>new</code> from the installed CLI or framework checkout. A checkout pins the current local Git commit. The installer and extracted sources default to a vendored snapshot. Use <code>--git URL COMMIT</code> with a trusted HTTPS URL and full commit ID for a shared dependency.</p>
+        <h2>Inspect and run</h2>
+        <pre><code>vena --version
+vena check
+vena test
+vena routes
+vena openapi
+vena dev --port 9000 --no-reload
+vena build --release</code></pre>
+        <p>See <a href="#database">Database</a> for migration and seeding commands or read the <a href="https://github.com/ricki-io/vena/blob/main/docs/cli.md">complete CLI guide</a>.</p>
+      </article>
+      <footer><a id="previous"></a><a id="next"></a></footer>
+    </main>
+  </div>
+</body>
+</html>

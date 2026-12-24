@@ -1,0 +1,139 @@
+namespace tool
+
+struct Edit { path: str, before: Option<str>, after: str }
+
+priv fn fresh(path: str, text: str) -> Edit needs { std.sys.Fs } fails { std.sys.IoError } {
+    if std.sys.Fs.exists(path)? { fail invalid("refusing to overwrite $path") }
+    Edit { path: path.clone(), before: .None, after: text.clone() }
+}
+
+priv fn replace_once(text: str, marker: str, replacement: str) -> str fails { std.sys.IoError } {
+    if std.text.split(text, marker).len() != 2 { fail invalid("expected one '$marker' in the starter, check your registration markers") }
+    std.text.replace(text, marker, replacement)
+}
+
+priv fn append_at(text: str, marker: str, addition: str) -> str fails { std.sys.IoError } {
+    replace_once(text, marker, "$addition\n$marker")?
+}
+
+priv fn revised(path: str, old: str, content: str) -> Edit {
+    Edit { path: path.clone(), before: .Some(old.clone()), after: content.clone() }
+}
+
+// Exclusive create for new files. Restore all previous edits on failure.
+fn apply_edits(edits: [Edit]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let count: u64 = 0
+    errdefer {
+        for i: u64 in 0u64..count {
+            let item = edits[i]
+            if item.before is .Some(old) {
+                let _ = (try std.sys.write_text(item.path, old)).ok()
+            } else {
+                let _ = (try std.sys.Fs.remove(item.path)).ok()
+            }
+        }
+    }
+    for edit in edits {
+        if edit.before is .Some(old) {
+            if read_text(edit.path)? != old { fail invalid("file changed while generating: ${edit.path}") }
+            count += 1
+            std.sys.write_text(edit.path, edit.after)?
+        } else {
+            let fd = std.sys.Fs.open(edit.path, .CreateNew)?
+            defer { let _ = (try std.sys.Fs.close(move fd)).ok() }
+            count += 1
+            std.sys.Fs.write_all(fd, edit.after)?
+        }
+    }
+}
+
+fn resource(app: Project, name: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock }
+    fails { std.sys.IoError } {
+    let stem = snake(name)
+    let table = "${stem}s"
+    if app.member != "app" || table.len() > 63 || stem == "health" || table == "schema_migrations" {
+        fail invalid("use a new resource name under 63 characters in a generated Vena project")
+    }
+    let base = "${app.root}/app"
+    let version = std.sys.Clock.wall().ns / 1000
+    let parts: Vec<str> = []
+    for kind in ["model", "controller", "migration", "test", "routes", "handlers"] {
+        let text = read_text("${app.root}/cli/templates/$kind.tpl")?
+        text = std.text.replace(text, "__Type__", name)
+        text = std.text.replace(text, "__stem__", stem)
+        text = std.text.replace(text, "__table__", table)
+        parts.push(std.text.replace(text, "__version__", "$version"))
+    }
+    for dir in ["models", "controllers", "migrations", "tests"] { std.sys.Fs.make_dir_all("$base/$dir")? }
+    let edits: Vec<Edit> = [
+        fresh("$base/models/$stem.blood", parts[0])?,
+        fresh("$base/controllers/$stem.blood", parts[1])?,
+        fresh("$base/migrations/create_$table.blood", parts[2])?,
+        fresh("$base/tests/${stem}_tests.blood", parts[3])?,
+    ]
+    let api = "$base/services/api.blood"
+    let routes = read_text(api)?
+    edits.push(revised(api, routes, append_at(routes, "    // vena:routes", parts[4])?))
+    let handlers = "$base/controllers/handlers.blood"
+    let existing = read_text(handlers)?
+    let first = !std.text.contains(existing, "layer Handlers: Api needs { sql.Db } {")
+    let layer = if first {
+        replace_once(existing, "layer Handlers: Api {", "layer Handlers: Api needs { sql.Db } {")?
+    } else { existing.clone() }
+    edits.push(revised(handlers, existing, append_at(layer, "    // vena:handlers", parts[5])?))
+    let main_file = "$base/main.blood"
+    let main_text = read_text(main_file)?
+    let boot = main_text.clone()
+    if first {
+        boot = replace_once(boot, "        if args.len() == 0 { provide { Deny } { serve(config)? }; return }\n", "")?
+        boot = replace_once(boot, "// vena:needs", "sql.Db,")?
+    }
+    let models = "        $name.schema(), vena.validated<${name}Input>(${name}Input.schema()),"
+    edits.push(revised(main_file, main_text, append_at(boot, "        // vena:models", models)?))
+    let auth = "$base/middleware/access.blood"
+    let rules = read_text(auth)?
+    let read = append_at(rules, "        // vena:read", "        \"$table.read\",")?
+    edits.push(revised(auth, rules, append_at(read, "    // vena:write", "    write.push(\"$table.write\")")?))
+    let db = "$base/database.blood"
+    let db_text = read_text(db)?
+    let registered = append_at(db_text, "        // vena:migrations", "        create_$table(),")?
+    edits.push(revised(db, db_text, append_at(registered, "        // vena:seeds", "        seed_$table(),")?))
+    apply_edits(edits)?
+    std.sys.Stdio.eprintln("Created $name at /v1/$table with five routes, model, controller, migration, seed and tests.
+Set VENA_DATABASE_URL, VENA_READER_KEY and VENA_EDITOR_KEY in .env. Run vena migrate, vena db seed and vena dev.")
+    0
+}
+
+fn public_route(app: Project, name: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    if app.member != "app" { fail invalid("run make route in a generated project") }
+    let base = "${app.root}/app"
+    let stem = snake(name)
+    let api = "$base/services/api.blood"
+    let handlers = "$base/controllers/handlers.blood"
+    let routes = read_text(api)?
+    let layer = read_text(handlers)?
+    let path = "/$stem"
+    if std.text.contains(routes, "path: \"$path\"") { fail invalid("route already declared") }
+    let route = "\n    @http.get(path: \"$path\", public: true)\n    fn get_$stem() -> str"
+    let binding = "    fn get_$stem() -> str { ${name}Controller.index() }"
+    let controller = "namespace app\n\npub struct ${name}Controller {}\n\npub fn ${name}Controller.index() -> str { \"$stem\" }\n"
+    apply_edits([
+        fresh("$base/controllers/$stem.blood", controller)?,
+        revised(api, routes, append_at(routes, "    // vena:routes", route)?),
+        revised(handlers, layer, append_at(layer, "    // vena:handlers", binding)?),
+    ])?
+    std.sys.Stdio.eprintln("Created public GET $path under the service prefix. Run vena routes to inspect it.")
+    0
+}
+
+fn register_migration(app: Project, path: str, text: str, stem: str) -> u8
+    needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let table = (try std.text.strip_prefix(stem, "create_")).ok() ?? stem.clone()
+    if table.len() > 63 { fail invalid("table name exceeds 63 bytes") }
+    let db = "${app.root}/app/database.blood"
+    let old = read_text(db)?
+    let entry = "        vena.Step { up: migration_$stem(), down: [sql\"DROP TABLE \\\"$table\\\"\"] },"
+    apply_edits([fresh(path, text)?, revised(db, old, append_at(old, "        // vena:migrations", entry)?)])?
+    std.sys.Stdio.eprintln("Registered migration $stem. Review its SQL and inverse before running vena migrate.")
+    0
+}

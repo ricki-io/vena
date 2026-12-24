@@ -2,6 +2,7 @@
 # Use a private socket directory and an isolated, disposable PostgreSQL cluster.
 set -eu
 cd "$(dirname "$0")/.."
+root=$PWD
 app="$PWD/.blood/flags"
 test -x "$app"
 tmp=$(mktemp -d /tmp/vena-pg.XXXXXX)
@@ -112,7 +113,7 @@ done
 for writer in $writers; do wait "$writer"; done
 for i in 1 2 3 4; do test "$(cat "write-$i")" = "$on"; done
 state "$on" "[$off,$on]"
-grep -Fq 'GET /v1/flags/{key} 200 ' app.log
+grep -Fq '"method":"GET","route":"/v1/flags/{key}","status":200,' app.log
 if grep -Eq 'demo-editor|demo-reader|/flags/beta|/flags/missing' app.log; then exit 1; fi
 stop
 
@@ -130,4 +131,17 @@ test "$(sql 'SELECT count(*) FROM schema_migrations')" = 2
 sql "UPDATE schema_migrations SET checksum = 'changed' WHERE version = 1"
 reject_startup "$url"
 test "$(sql 'SELECT count(*) FROM flag_history')" = 3
+sql 'CREATE DATABASE tasks'
+export VENA_DATABASE_URL="postgres://vena:$password@$host:$dbport/tasks?sslmode=disable"
+sh "$root/scripts/check-resource.sh" "$root" "$tmp" "$port"
+tasks_sql() {
+    env -i LC_ALL=C PATH="$PATH" psql -XAtq -v ON_ERROR_STOP=1 -h "$tmp" -p "$dbport" -U vena -d tasks -c "$1"
+}
+test "$(tasks_sql "SELECT to_regclass('tasks') IS NULL")" = t
+test "$(tasks_sql 'SELECT count(*) FROM schema_migrations')" = 0
+cd "$tmp/tasks"
+.blood/server --migrate
+tasks_sql "UPDATE schema_migrations SET checksum = 'changed'"
+if .blood/server --rollback >reject.log 2>&1; then exit 1; fi
+test "$(tasks_sql "SELECT to_regclass('tasks') IS NOT NULL")" = t
 echo 'PostgreSQL passed — migrations, persistence, authorization, duplicate writes and rollback'

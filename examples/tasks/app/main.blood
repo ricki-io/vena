@@ -1,0 +1,61 @@
+namespace app
+
+bundle App = { Handlers, Api.App, Api.Policy }
+
+fn specification() -> str {
+    let models = [
+        Health.schema(),
+        Task.schema(), vena.validated<TaskInput>(TaskInput.schema()),
+        // vena:models
+    ]
+    vena.openapi(Api.contract(), "0.1.0", models, |name: str| -> str { Api.scope(name) })
+}
+
+fn serve(config: vena.ServerConfig) needs {
+    vena.Authorizer, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio,
+    sql.Db,
+} fails { std.sys.IoError, http.RouteConflict } {
+    let port = config.port
+    provide {
+        App, vena.Guard(Api.contract()), vena.Reference(specification(), false),
+        vena.Problems, vena.Debug(config.debug), vena.RequestLog(config.log_requests),
+    } {
+        std.sys.Stdio.eprintln("http://127.0.0.1:$port/docs")
+        let options = http.ServeOptions { config: http.Config { max_body: config.max_body } }
+        http.serve_with(port, options, { _ => .Continue })?
+    }
+}
+
+pub fn main() needs { std.sys.Env } fails { std.sys.IoError, http.RouteConflict, sql.Error, vena.AuthError } {
+    let args = std.os.args()
+    provide { std.sys.Host } {
+        if args.len() == 1 && args[0] == "--openapi" {
+            std.sys.Stdio.write_out(specification())?
+            return
+        }
+        if args.len() == 1 && args[0] == "--routes" {
+            std.sys.Stdio.write_out(vena.inventory(Api.contract()))?
+            return
+        }
+        let (settings, config) = vena.configure()?
+        let url = settings.get("VENA_DATABASE_URL")? ?? {
+            std.sys.Stdio.eprintln("vena: set VENA_DATABASE_URL to a dedicated PostgreSQL database in .env")
+            fail sql.Error.Usage
+        }
+        let pool = try { sql.pg.Pool.open_url(url)? } catch {
+            e => { std.sys.Stdio.eprintln("vena: check VENA_DATABASE_URL and PostgreSQL availability"); fail e }
+        }
+        defer pool.close()
+        provide { sql.pg.Pooled(pool) } {
+            if args.len() > 0 {
+                manage(args[0])?
+                return
+            }
+            let ring = try { credentials(settings)? } catch {
+                e => { std.sys.Stdio.eprintln("vena: set distinct VENA_READER_KEY and VENA_EDITOR_KEY in .env"); fail e }
+            }
+            let quota = vena.Quota.per_minute(120, 40)?
+            provide { vena.ApiKeys(move ring), vena.Scoped(move quota) } { serve(config)? }
+        }
+    }
+}

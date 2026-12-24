@@ -1,6 +1,19 @@
 namespace app
 
-// Public endpoints bypass this layer. Deny any future scoped route until configured.
 layer Deny: vena.Authorizer {
     fn authorize(scope: str, request: http.Request) -> vena.Decision { .Forbid }
+}
+
+fn credentials(settings: vena.Settings) -> vena.Keyring needs { std.sys.Env } fails { vena.AuthError, std.sys.IoError } {
+    let reader = settings.get("VENA_READER_KEY")? ?? fail vena.AuthError.InvalidKey
+    let editor = settings.get("VENA_EDITOR_KEY")? ?? fail vena.AuthError.InvalidKey
+    let read: Vec<str> = [
+        // vena:read
+    ]
+    let write = read.clone()
+    // vena:write
+    let ring = vena.Keyring.new()
+    ring.add(reader, vena.Identity { subject: "reader", scopes: read })?
+    ring.add(editor, vena.Identity { subject: "editor", scopes: write })?
+    ring
 }

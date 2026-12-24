@@ -95,7 +95,7 @@ for path in / /docs /docs.js /styles.css /openapi.json; do
 done
 cmp "$tmp/reply" "$tmp/spec"
 get '/v1/health?token=hidden-value'
-until_ready grep -q 'GET /v1/health 200 ' "$tmp/dev.log"
+until_ready grep -q '"method":"GET","route":"/v1/health","status":200,' "$tmp/dev.log"
 if grep -q hidden-value "$tmp/dev.log"; then exit 1; fi
 src=app/controllers/health.blood
 cp "$src" "$tmp/original"

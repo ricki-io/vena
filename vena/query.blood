@@ -7,6 +7,7 @@ pub struct Table {
     priv filters: Vec<sql.Query> = [],
     priv ordering: Vec<sql.Query> = [],
     priv cap: Option<i64> = .None,
+    priv offset: Option<i64> = .None,
     priv columns: Vec<sql.Query> = [],
     priv values: Vec<sql.Query> = [],
 }
@@ -56,6 +57,7 @@ pub fn Table.select(q: Table, columns: [str]) -> sql.Query {
     if q.cap is .Some(count) {
         if count < 0 { return invalid_statement() }
         tail = sql"LIMIT $count"
+        if q.offset is .Some(skip) { tail = sql"$tail OFFSET $skip" }
     }
     sql.join_queries([head, filter, order, tail], " ")
 }

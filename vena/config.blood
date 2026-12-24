@@ -86,7 +86,7 @@ pub fn Settings.number(settings: Settings, key: str, fallback: u64, min: u64, ma
 }
 
 @derive(Copy)
-pub struct ServerConfig { pub port: u16, pub max_body: u64, pub log_requests: bool }
+pub struct ServerConfig { pub port: u16, pub max_body: u64, pub log_requests: bool, pub debug: bool = false }
 
 pub fn Settings.server(settings: Settings) -> ServerConfig needs { std.sys.Env } fails { std.sys.IoError } {
     let port = settings.number("VENA_PORT", 8080, 1, 65535)?
@@ -94,6 +94,7 @@ pub fn Settings.server(settings: Settings) -> ServerConfig needs { std.sys.Env }
         port: port.to_u16(),
         max_body: settings.number("VENA_BODY_LIMIT", 16384, 1, 16777216)?,
         log_requests: settings.flag("VENA_LOG", false)?,
+        debug: settings.flag("VENA_DEBUG", false)?,
     }
 }
 

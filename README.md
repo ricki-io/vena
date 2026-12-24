@@ -2,24 +2,46 @@
 
 **Declare a route once. Review who can call it alongside the contract.** Vena is an experimental Blood 0.0.22 package and a working feature-flag API.
 
-[Run the landing page](#run-the-demo) · [Interactive docs and OpenAPI](docs/openapi.md) · [CLI guide](docs/cli.md)
+[Release packages](https://github.com/ricki-io/vena/releases/tag/v0.1.0) · [Tasks example](examples/tasks/README.md) · [Run the landing page](#run-the-demo) · [Interactive docs and OpenAPI](docs/openapi.md) · [CLI guide](docs/cli.md)
+
+## Install Vena 0.1.0
+
+Install [Blood 0.0.22](https://github.com/anomalyco/blood/releases/tag/v0.0.22) with its [platform prerequisites](https://github.com/anomalyco/blood#get-started) and Git. On macOS or Linux, install from a source checkout with Blood on PATH.
+
+```sh
+git clone --branch v0.1.0 https://github.com/ricki-io/vena.git
+(cd vena && sh install.sh)
+export PATH="$HOME/.local/bin:$PATH"
+vena --version
+```
+
+You can also unpack a [native release](https://github.com/ricki-io/vena/releases/tag/v0.1.0) and run `sh install.sh` from its directory. Set an absolute `PREFIX` to change the installation directory. The native CLI still uses Blood to compile your app. To work directly from a checkout, use `./bin/vena`.
 
 ## Create an API
 
-Install [Blood 0.0.22](https://github.com/anomalyco/blood/releases/tag/v0.0.22) with its [platform prerequisites](https://github.com/anomalyco/blood#get-started) and Git. The shell launcher compiles the Blood CLI on first use. Run these commands from the Vena checkout on macOS or Linux.
-
 ```sh
-./bin/vena new ../books-api
-cd ../books-api
-./bin/vena test
-./bin/vena dev
+vena new books-api
+cd books-api
+vena make route Hello --public
+vena test
+vena dev
 ```
 
 Open [the interactive reference](http://127.0.0.1:8080/docs) and send a GET to [the health endpoint](http://127.0.0.1:8080/v1/health). Edit `app/controllers/health.blood` and save to rebuild and restart. A failed build keeps the last working server running. Press Ctrl-C to stop.
 
 From a Git checkout, the starter pins Vena to the current commit using the local repository path. Use `--vendor` for a portable snapshot or `--git URL COMMIT` for a shared HTTPS repository. Extracted source archives default to a snapshot.
 
-## Generate your first components
+## Generate a CRUD resource
+
+```sh
+vena make resource Task --api
+vena test
+vena routes
+```
+
+The generator registers a controller, typed model, validated input, access scopes, five routes, OpenAPI schemas, migration, seed and tests. Set `VENA_DATABASE_URL` to a dedicated local PostgreSQL database and set distinct `VENA_READER_KEY` and `VENA_EDITOR_KEY`. Then run `vena migrate`, `vena db seed` and `vena dev`. Follow the [Tasks API walkthrough](examples/tasks/README.md) for all five operations.
+
+## Generate individual components
 
 ```sh
 ./bin/vena make controller Book
@@ -29,7 +51,7 @@ From a Git checkout, the starter pins Vena to the current commit using the local
 ./bin/vena check
 ```
 
-Register the route in `app/services/api.blood`. The [CLI guide](docs/cli.md) explains how to wire each generated file. Copy `.env.example` to `.env` for local settings and request logging. Process variables take precedence.
+For a standalone controller, register the route in `app/services/api.blood`. The [CLI guide](docs/cli.md) explains how to wire each generated file. Copy `.env.example` to `.env` for local settings and request logging. Process variables take precedence.
 
 ## The feature-flag demo
 
@@ -79,7 +101,7 @@ From the framework checkout, inspect the routes and start the development server
 ./bin/vena dev
 ```
 
-Open the [Vena landing page](http://127.0.0.1:8080/) to run a live read. The [API reference](http://127.0.0.1:8080/docs) lets you edit requests and inspect real responses. Export the same document without starting a server using `./bin/vena openapi > openapi.json`.
+Open the [Vena landing page](http://127.0.0.1:8080/) to run a live read. The [developer guide](http://127.0.0.1:8080/guide) covers installation through deployment. The [API reference](http://127.0.0.1:8080/docs) lets you edit requests and inspect real responses. Export the same document without starting a server using `./bin/vena openapi > openapi.json`.
 
 The first dependency fetch uses GitHub. The demo binds to loopback on port 8080 by default. To persist changes across restarts, set `VENA_DATABASE_URL` to a **dedicated local PostgreSQL database** before starting the demo. Startup applies migrations automatically. See [PostgreSQL and the query builder](docs/database.md) for setup, transactions and a disposable integration test.
 

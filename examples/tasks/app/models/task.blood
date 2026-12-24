@@ -1,0 +1,13 @@
+namespace app
+
+@derive(std.Json, vena.Schema, sql.Row)
+pub struct Task { pub id: i64, pub title: str, pub done: bool }
+
+@derive(std.Json, vena.Schema, vena.Validate)
+pub struct TaskInput {
+    @vena.Validate(required: true, max_len: 160)
+    pub title: str = "",
+    pub done: bool = false,
+}
+
+pub fn Task.query() -> vena.Table { vena.table("tasks") }

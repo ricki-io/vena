@@ -1,0 +1,17 @@
+namespace app
+
+fn create_tasks() -> vena.Step {
+    vena.Step {
+        up: sql.Migration {
+            version: 1798100750470302,
+            name: "create_tasks",
+            up: "CREATE TABLE \"tasks\" (id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+                title TEXT NOT NULL, done BOOLEAN NOT NULL DEFAULT FALSE)",
+        },
+        down: [sql"DROP TABLE \"tasks\""],
+    }
+}
+
+fn seed_tasks() -> sql.Query {
+    sql"INSERT INTO \"tasks\" (title) SELECT 'First Task' WHERE NOT EXISTS (SELECT 1 FROM \"tasks\")"
+}

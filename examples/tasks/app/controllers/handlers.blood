@@ -1,0 +1,23 @@
+namespace app
+
+layer Handlers: Api needs { sql.Db } {
+    fn health() -> Health { health_check() }
+
+    fn list_tasks(page: Option<i64>, per_page: Option<i64>, done: Option<bool>) -> Vec<Task> fails { std.NotFound, http.Answered } {
+        TaskController.index(page, per_page, done)?
+    }
+    fn show_task(id: i64) -> Task fails { std.NotFound, http.Answered } {
+        TaskController.show(id)?
+    }
+    fn create_task(input: TaskInput) -> Task fails { std.NotFound, http.Answered } {
+        TaskController.create(input)?
+    }
+    fn update_task(id: i64, input: TaskInput) -> Task fails { std.NotFound, http.Answered } {
+        TaskController.update(id, input)?
+    }
+    fn delete_task(id: i64) -> Task fails { std.NotFound, http.Answered } {
+        TaskController.remove(id)?
+    }
+
+    // vena:handlers
+}

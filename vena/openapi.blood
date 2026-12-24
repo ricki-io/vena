@@ -123,6 +123,7 @@ priv fn operation(ep: http.EndpointContract, scope: str, models: [Model]) -> std
         if error == "NotFound" { responses.push("404", problem("Not found")) }
     }
     if has_body { responses.push("413", problem("Body too large")) }
+    if ep.params.len() > 0 { responses.push("400", problem("Invalid parameter")) }
     if ep.params.len() > 0 { responses.push("422", problem("Invalid input")) }
     responses.push("500", problem("Internal server error"))
     op.push("responses", responses.finish())

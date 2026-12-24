@@ -46,3 +46,16 @@ test "unsafe identifiers and incompatible clauses are rejected before execution"
     ]
     for q in invalid { assert (try q.build(.Postgres)) is .Err(sql.Error.Usage) }
 }
+
+test "pagination binds the size and offset and rejects out of range values" {
+    let q = table("tasks").page(.Some(3), .Some(25))?.order_by("id", .Asc).select(["id"])
+    let (text, args) = q.build(.Postgres)?
+    assert std.text.ends_with(text, "LIMIT $$1 OFFSET $$2")
+    assert args.len() == 2 && args[0] == sql.int(25) && args[1] == sql.int(50)
+    for n in [-1i64, 0i64, 1000001i64] {
+        assert (try table("tasks").page(.Some(n), .None)) is .Err(_)
+    }
+    assert (try table("tasks").page(.None, .Some(101))) is .Err(_)
+    let (_, values) = table("tasks").find(42i64).select(["id"]).build(.Postgres)?
+    assert values[0] == sql.int(42)
+}

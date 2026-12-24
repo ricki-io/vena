@@ -1,0 +1,11 @@
+namespace app
+
+test "tasks require authorization and validate titles" {
+    provide { sql.Recorder(.Postgres), Deny, App, vena.Guard(Api.contract()), vena.Problems } {
+        assert http.call_req(http.TestReq.get("/v1/tasks")).status == 403
+        assert http.call_req(http.TestReq.post("/v1/tasks").body_json("{")).status == 403
+    }
+    assert vena.errors(TaskInput { title: " " }).items.len() == 1
+    assert vena.errors(TaskInput { title: "Example" }).items.len() == 0
+    assert Api.scope("create_task") == "tasks.write"
+}

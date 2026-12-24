@@ -1,0 +1,49 @@
+namespace vena
+
+/// A forward migration and its explicit inverse, executed one version at a time.
+pub struct Step {
+    pub up: sql.Migration,
+    pub down: Vec<sql.Query>,
+}
+
+@derive(sql.Row)
+priv struct Applied { version: i64, name: str, checksum: str }
+
+pub fn migrate(steps: [Step]) -> u64 needs { sql.Db } fails { sql.Error } {
+    let list: Vec<sql.Migration> = []
+    for step in steps { list.push(step.up.clone()) }
+    sql.migrate(list)?
+}
+
+/// Lock and verify the latest applied migration before reversing any DDL.
+pub fn rollback(steps: [Step]) -> i64 needs { sql.Db } fails { sql.Error } {
+    sql.tx(|mut tx: sql.Tx| -> i64 {
+        let row = tx.query_one<Applied>(sql"SELECT version, name, checksum FROM schema_migrations ORDER BY version DESC LIMIT 1 FOR UPDATE")?
+        for step in steps {
+            if step.up.version != row.version { continue }
+            if step.up.name != row.name || sql.Migration.checksum(step.up.up) != row.checksum {
+                fail sql.Error.MigrationMismatch { version: row.version }
+            }
+            if step.down.len() == 0 { fail sql.Error.Usage }
+            for query in step.down { let _ = tx.exec(query.clone())? }
+            if tx.exec(sql"DELETE FROM schema_migrations WHERE version = ${row.version} AND checksum = ${row.checksum}")? != 1 {
+                fail sql.Error.Transaction
+            }
+            return row.version
+        }
+        fail sql.Error.MigrationMismatch { version: row.version }
+    })?
+}
+
+pub fn seed(queries: [sql.Query]) -> i64 needs { sql.Db } fails { sql.Error } {
+    sql.tx(|mut tx: sql.Tx| -> i64 {
+        let rows: i64 = 0
+        for query in queries { rows += tx.exec(query.clone())? }
+        rows
+    })?
+}
+
+pub fn record<T>(move result: Result<T, sql.Error>) -> T fails { std.NotFound, http.Answered } {
+    if result is .Err(sql.Error.NotFound) { fail std.NotFound {} }
+    result.ok() ?? fail http.Answered { answer: http.Response.status_problem(500) }
+}

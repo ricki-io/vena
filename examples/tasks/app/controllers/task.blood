@@ -1,0 +1,33 @@
+namespace app
+
+pub struct TaskController {}
+
+pub fn TaskController.index(page: Option<i64>, per_page: Option<i64>, done: Option<bool>) -> Vec<Task>
+    needs { sql.Db } fails { std.NotFound, http.Answered } {
+    let q = Task.query().page(page, per_page)?
+    if done is .Some(value) { q = q.where_eq("done", value) }
+    let list = q.order_by("id", .Asc).select(["id", "title", "done"])
+    vena.record(try list.query_as<Task>())?
+}
+
+pub fn TaskController.show(id: i64) -> Task needs { sql.Db } fails { std.NotFound, http.Answered } {
+    let q = Task.query().find(id).select(["id", "title", "done"])
+    vena.record(try q.query_one<Task>())?
+}
+
+pub fn TaskController.create(input: TaskInput) -> Task needs { sql.Db } fails { std.NotFound, http.Answered } {
+    vena.validate(input)?
+    let q = Task.query().set("title", input.title).set("done", input.done).insert()
+    vena.record(try sql"$q RETURNING id, title, done".returning_one<Task>())?
+}
+
+pub fn TaskController.update(id: i64, input: TaskInput) -> Task needs { sql.Db } fails { std.NotFound, http.Answered } {
+    vena.validate(input)?
+    let q = Task.query().find(id).set("title", input.title).set("done", input.done).update()
+    vena.record(try sql"$q RETURNING id, title, done".returning_one<Task>())?
+}
+
+pub fn TaskController.remove(id: i64) -> Task needs { sql.Db } fails { std.NotFound, http.Answered } {
+    let q = Task.query().find(id).delete()
+    vena.record(try sql"$q RETURNING id, title, done".returning_one<Task>())?
+}

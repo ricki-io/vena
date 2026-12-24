@@ -1,0 +1,7 @@
+namespace app
+
+layer Handlers: Api {
+    fn health() -> Health { health_check() }
+
+    // vena:handlers
+}
