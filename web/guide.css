@@ -24,6 +24,12 @@ h1+p{font-size:19px;line-height:1.55;letter-spacing:-.027em}
 article a{color:#b71827;text-decoration:underline;text-underline-offset:3px}
 p code{font-size:.87em;border-radius:5px;padding:2px 5px;background:#efece8;color:var(--ink)}
 pre{background:#202024;color:#faf9f5;padding:22px;overflow:auto;font:14px/1.75 var(--mono);border-radius:0 0 12px 12px;margin-bottom:22px}
+pre .keyword{color:#ff8795}
+pre .type,pre .variable{color:#aecaff}
+pre .call,pre .command{color:#ffc99e}
+pre .string{color:#a7e7bd}
+pre .literal,pre .option{color:#d8b5ff}
+pre .comment{color:#a4a6b0}
 .toolbar{background:#202024;color:#bbbcc2;display:flex;justify-content:space-between;align-items:center;padding:6px 12px 6px 22px;border-radius:12px 12px 0 0;font:12px var(--mono);border-bottom:1px solid #39393e}
 .toolbar button{padding:9px 10px;color:#fff;border-radius:5px}
 .toolbar button:hover{background:#38383d}

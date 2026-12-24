@@ -14,11 +14,52 @@ for (const page of chapters) {
   menu.append(link);
   picker.add(new Option(title(page), page.id));
 }
+// Match strings and comments first so their contents stay a single token.
+const syntax = {
+  Blood: {
+    string: /"(?:\\.|[^"\\])*"/,
+    comment: /\/\/.*/,
+    keyword: /\b(?:fn|move|mut|pub|struct|let|return|if|else|fails|needs|use|enum|match)\b/,
+    call: /@[\w.]+|\b[a-z_]\w*(?=\s*\()/,
+    type: /\b(?:(?:[a-z_]\w*\.)*[A-Z]\w*|str|bool|[iuf]\d+)\b/,
+    literal: /\b(?:true|false|\d+)\b/
+  },
+  Terminal: {
+    string: /"(?:\\.|[^"\\])*"|'[^']*'|https?:\/\/\S+/,
+    comment: /#.*/,
+    variable: /\b[A-Z_]\w*(?==)|\$\w+/,
+    command: /(?:^|(?<=\()|(?<=&& ))[\w.-]+|\.\/[\w./-]+/,
+    option: /(?<!\S)--?[\w-]+(?=\s|$)/,
+    literal: /\b(?:true|false|\d+)\b/
+  },
+  '.env': {
+    variable: /^[A-Z_]\w*(?==)/,
+    string: /(?<==).+/
+  }
+};
+function highlight(code, language) {
+  const text = code.textContent;
+  const rules = Object.entries(syntax[language]);
+  const tokens = new RegExp(rules.map(([name, rule]) => '(?<' + name + '>' + rule.source + ')').join('|'), 'gm');
+  const parts = document.createDocumentFragment();
+  let end = 0;
+  for (const match of text.matchAll(tokens)) {
+    parts.append(text.slice(end, match.index));
+    const span = document.createElement('span');
+    span.className = rules.find(([name]) => match.groups[name] !== undefined)[0];
+    span.textContent = match[0];
+    parts.append(span);
+    end = match.index + match[0].length;
+  }
+  parts.append(text.slice(end));
+  code.replaceChildren(parts);
+}
 for (const pre of document.querySelectorAll('pre')) {
   const bar = document.createElement('div');
   bar.className = 'toolbar';
   const text = pre.textContent;
   bar.textContent = /^(fn|@)/.test(text) ? 'Blood' : text.startsWith('VENA_') ? '.env' : 'Terminal';
+  highlight(pre.querySelector('code'), bar.textContent);
   const button = document.createElement('button');
   button.textContent = 'Copy';
   button.setAttribute('aria-live', 'polite');
