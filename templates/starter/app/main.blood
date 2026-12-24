@@ -1,0 +1,39 @@
+namespace app
+
+@derive(std.Json)
+pub struct Health { service: str, status: str }
+
+@derive(http.Api, vena.Access)
+@http.api(prefix: "/v1", summary: "Your API")
+pub service Api {
+    /// Check that the service is running.
+    @http.get(path: "/health", public: true)
+    fn health() -> Health
+}
+
+layer Handlers: Api {
+    fn health() -> Health { Health { service: "__PROJECT__", status: "ok" } }
+}
+
+// Public endpoints bypass this layer. Deny any future scoped route until configured.
+layer Deny: vena.Authorizer {
+    fn authorize(scope: str, request: http.Request) -> vena.Decision { .Forbid }
+}
+
+bundle App = { Handlers, Api.App, Deny, Api.Policy }
+
+pub fn main() needs { std.sys.Env } fails { vena.InvalidPort, std.sys.IoError, http.RouteConflict } {
+    let args = std.os.args()
+    provide { std.sys.Host } {
+        if args.len() == 1 && args[0] == "--routes" {
+            std.sys.Stdio.write_out(vena.inventory(Api.contract()))?
+            return
+        }
+        let port = vena.server_port(std.sys.Env.var_bytes("VENA_PORT"))?
+        provide { App, vena.Guard(Api.contract()), vena.Problems } {
+            std.sys.Stdio.eprintln("http://127.0.0.1:$port/v1/health")
+            let options = http.ServeOptions { config: http.Config { max_body: 16 * 1024 } }
+            http.serve_with(port, options, { _ => .Continue })?
+        }
+    }
+}

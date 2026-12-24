@@ -21,6 +21,8 @@ jobs:
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
       - name: Check, test and build
         run: sh scripts/check.sh
+      - name: Scaffold, build and reload a new API
+        run: python3 scripts/check-cli.py
       - name: Test PostgreSQL persistence and rollback
         run: |
           export PATH="$(pg_config --bindir):$PATH"

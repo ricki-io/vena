@@ -1,0 +1,13 @@
+namespace vena
+
+@derive(Copy)
+pub struct InvalidPort {}
+
+/// The caller controls access to the environment. Only an absent value uses the default.
+pub fn server_port(value: Option<std.bytes.Bytes>) -> u16 fails { InvalidPort } {
+    let bytes = value ?? return 8080
+    let text = bytes.to_str() ?? fail InvalidPort {}
+    let number = (try std.num.parse_u64(text)).ok() ?? fail InvalidPort {}
+    if number == 0 || number > 65535 { fail InvalidPort {} }
+    number.to_u16()
+}

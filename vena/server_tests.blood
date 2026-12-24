@@ -1,0 +1,16 @@
+namespace vena
+
+priv fn setting(text: str) -> Option<std.bytes.Bytes> {
+    let bytes = std.bytes.Bytes.new()
+    bytes.push_str(text)
+    .Some(bytes)
+}
+
+test "only an absent port selects the default" {
+    assert server_port(.None)? == 8080
+    assert server_port(setting("1"))? == 1
+    assert server_port(setting("65535"))? == 65535
+    for value in ["", "http", "0", "65536", "999999999999999999999999", "-1"] {
+        assert (try server_port(setting(value))) is .Err(InvalidPort {})
+    }
+}

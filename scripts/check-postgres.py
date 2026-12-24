@@ -64,7 +64,7 @@ def request(method="GET", path=BASE, expected=200, enabled=None, token="demo-edi
 
 
 def settings(url):
-    return {**os.environ, "VENA_DATABASE_URL": url, "VENA_EDITOR_KEY": "demo-editor",
+    return {**os.environ, "VENA_PORT": "8080", "VENA_DATABASE_URL": url, "VENA_EDITOR_KEY": "demo-editor",
             "VENA_READER_KEY": "demo-reader"}
 
 

@@ -2,6 +2,23 @@
 
 **Declare a route once. Review who can call it alongside the contract.** Vena is an experimental Blood 0.0.22 package and a working feature-flag API.
 
+## Create an API
+
+Install [Blood 0.0.22](https://github.com/anomalyco/blood/releases/tag/v0.0.22) with its [platform prerequisites](https://github.com/anomalyco/blood#get-started) and Python 3.9 or later. Run these commands from the Vena checkout on macOS or Linux.
+
+```sh
+./bin/vena new ../books-api
+cd ../books-api
+./bin/vena test
+./bin/vena dev
+```
+
+Open [the health endpoint](http://127.0.0.1:8080/v1/health). Edit `app/main.blood` and save to rebuild and restart. A failed build keeps the last working server running. Press Ctrl-C to stop.
+
+The starter includes Vena source, a pinned workspace, two HTTP tests and its own CLI. [The CLI guide](docs/cli.md) covers the compiler path, route listing, port selection, builds and reload behavior.
+
+## The feature-flag demo
+
 A flag can be public to read and private to update at exactly the same URL. The [demo](demo/main.blood) declares its access rules on the service.
 
 ```blood
@@ -39,18 +56,16 @@ pub service Flags {
 
 [Blood HTTP](https://github.com/anomalyco/blood/tree/v0.0.22/pkg/http) generates the routes, client and contract. Vena generates `Flags.Policy`. The app decides which credentials grant each scope. With both derives, forgetting a rule or combining a public route with a required scope fails compilation. See the [architecture and API guide](docs/architecture.md) for the wiring and its limits.
 
-## Run locally
+## Run the demo
 
-Install [Blood 0.0.22](https://github.com/anomalyco/blood/releases/tag/v0.0.22) and its platform prerequisites from the [setup guide](https://github.com/anomalyco/blood#get-started). From the folder containing `workspace.blood`, run
+From the framework checkout, inspect the routes and start the development server.
 
 ```sh
-sh scripts/check.sh
-./.blood/flags
+./bin/vena routes
+./bin/vena dev
 ```
 
-The check script fetches dependencies, checks the workspace, runs the tests, builds the demo and checks that invalid access and validation rules fail compilation. The first fetch uses GitHub. The workspace pins the compiler and `package.lock` pins the dependencies. The server binds to 127.0.0.1 on port 8080. Stop it with Ctrl-C.
-
-By default, the demo keeps flags in memory. To persist changes, set `VENA_DATABASE_URL` to a **dedicated local PostgreSQL database** before starting the demo. Startup applies migrations automatically. See [PostgreSQL and the query builder](docs/database.md) for setup, transactions and a disposable integration test.
+The first dependency fetch uses GitHub. The demo binds to loopback on port 8080 by default. To persist changes across restarts, set `VENA_DATABASE_URL` to a **dedicated local PostgreSQL database** before starting the demo. Startup applies migrations automatically. See [PostgreSQL and the query builder](docs/database.md) for setup, transactions and a disposable integration test.
 
 In another terminal, try a public read, a denied write, a successful write and a history query.
 
@@ -89,7 +104,7 @@ curl -i -H 'Authorization: Bearer demo-editor' \
 
 This returns 422 with separate errors for the short audience and missing confirmation. Use `{"audience":"QA","percent":75,"confirmed":true}` for a successful preview. See the [validation guide](docs/validation.md) for field rules, custom checks and the response format.
 
-## Build your own API
+## Wire Vena into an existing workspace
 
 1. Copy the [demo package](demo/package.blood) into a workspace member. Change its name, entry point and namespace, then register it in `workspace.blood`.
 2. Derive `http.Api` and `vena.Access`. Mark each operation with either `public: true` or `@vena.auth(scope: "...")`. Implement the service in a layer.
@@ -101,7 +116,8 @@ bundle Api = { Handlers, Flags.App, Flags.Policy }
 bundle Demo = { Memory, Api }
 bundle Responses = { vena.Problems, NoCache, vena.Intercept }
 
-pub fn main() needs { std.sys.Env } fails { std.sys.IoError, http.RouteConflict, vena.AuthError } {
+pub fn main() needs { std.sys.Env } fails { std.sys.IoError, http.RouteConflict, vena.AuthError, vena.InvalidPort } {
+    let port = vena.server_port(std.sys.Env.var_bytes("VENA_PORT"))?
     let ring = configured_keys()?
     let quota = vena.Quota.per_minute(60, 20)?
     provide {
@@ -109,14 +125,24 @@ pub fn main() needs { std.sys.Env } fails { std.sys.IoError, http.RouteConflict,
         vena.Guard(Flags.contract()), Responses,
     } {
         std.sys.Stdio.eprintln(vena.inventory(Flags.contract()))
-        std.sys.Stdio.eprintln("http://127.0.0.1:$PORT/v1/flags/beta")
+        std.sys.Stdio.eprintln("http://127.0.0.1:$port/v1/flags/beta")
         let options = http.ServeOptions { config: http.Config { max_body: BODY_LIMIT } }
-        http.serve_with(PORT, options, { _ => .Continue })?
+        http.serve_with(port, options, { _ => .Continue })?
     }
 }
 ```
 
 The [full demo](demo/main.blood) also sets a 16 KiB request body limit. The [integration tests](demo/main_tests.blood) use Blood's loopback client and raw requests. The [middleware tests](vena/middleware_tests.blood) show early returns and error handling.
+
+## Verify this checkout
+
+```sh
+sh scripts/check.sh
+python3 scripts/check-cli.py
+python3 scripts/check-postgres.py
+```
+
+The first command checks and tests the Blood workspace, builds `.blood/flags` and verifies compile-time errors. The CLI test creates a temporary API and exercises the real compiler and server. The last test needs [PostgreSQL server tools](docs/database.md#run-the-postgresql-test).
 
 ## Local development only
 

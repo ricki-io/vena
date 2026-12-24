@@ -145,10 +145,9 @@ bundle Api = { Handlers, Flags.App, Flags.Policy }
 bundle Demo = { Memory, Api }
 bundle Responses = { vena.Problems, NoCache, vena.Intercept }
 
-priv const PORT: u16 = 8080
 priv const BODY_LIMIT: u64 = 16 * 1024
 
-fn serve(move ring: vena.Keyring) needs {
+fn serve(move ring: vena.Keyring, port: u16) needs {
     Storage, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio,
 } fails { std.sys.IoError, http.RouteConflict, vena.AuthError } {
     let quota = vena.Quota.per_minute(60, 20)?
@@ -157,13 +156,19 @@ fn serve(move ring: vena.Keyring) needs {
         vena.Guard(Flags.contract()), Responses,
     } {
         std.sys.Stdio.eprintln(vena.inventory(Flags.contract()))
-        std.sys.Stdio.eprintln("http://127.0.0.1:$PORT/v1/flags/beta")
+        std.sys.Stdio.eprintln("http://127.0.0.1:$port/v1/flags/beta")
         let options = http.ServeOptions { config: http.Config { max_body: BODY_LIMIT } }
-        http.serve_with(PORT, options, { _ => .Continue })?
+        http.serve_with(port, options, { _ => .Continue })?
     }
 }
 
-pub fn main() needs { std.sys.Env } fails { std.sys.IoError, http.RouteConflict, vena.AuthError, sql.Error } {
+pub fn main() needs { std.sys.Env } fails { std.sys.IoError, http.RouteConflict, vena.AuthError, vena.InvalidPort, sql.Error } {
+    let args = std.os.args()
+    if args.len() == 1 && args[0] == "--routes" {
+        provide { std.sys.Host } { std.sys.Stdio.write_out(vena.inventory(Flags.contract()))? }
+        return
+    }
+    let port = vena.server_port(std.sys.Env.var_bytes("VENA_PORT"))?
     let ring = configured_keys()?
     provide { std.sys.Host } {
         if std.sys.Env.var_bytes("VENA_DATABASE_URL") is .Some(bytes) {
@@ -173,10 +178,10 @@ pub fn main() needs { std.sys.Env } fails { std.sys.IoError, http.RouteConflict,
             provide { sql.pg.Pooled(pool), Postgres } {
                 let applied = sql.migrate(migrations())?
                 std.sys.Stdio.eprintln("PostgreSQL ready, applied $applied migrations")
-                serve(move ring)?
+                serve(move ring, port)?
             }
         } else {
-            provide { Memory } { serve(move ring)? }
+            provide { Memory } { serve(move ring, port)? }
         }
     }
 }
