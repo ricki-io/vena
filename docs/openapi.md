@@ -1,12 +1,12 @@
 # OpenAPI and the interactive reference
 
-Start the demo from the Vena workspace root with `./bin/vena dev`. The [landing page](http://127.0.0.1:8080/) shows a read-only [Tasks API](../examples/tasks/README.md) example. Its documentation links open the public Tasks reference. The [local demo reference](http://127.0.0.1:8080/docs) reads [the current OpenAPI document](http://127.0.0.1:8080/openapi.json) from that same server. New projects show their own reference at both `/` and `/docs`.
+Start the demo from the Vena workspace root with `./bin/vena dev`. Open the [framework documentation](http://127.0.0.1:8080/docs) or explore the [Tasks API example](http://127.0.0.1:8080/examples). The [local demo reference](http://127.0.0.1:8080/reference) reads [the current OpenAPI document](http://127.0.0.1:8080/openapi.json) from that same server. New projects show their own reference at both `/` and `/docs`.
 
 ## Try the demo
 
-1. Open [Read](http://127.0.0.1:8080/docs#read) and send the request with `beta`. The response shows the flag's current value. Try an unknown key to see a 404.
-2. Open [Preview](http://127.0.0.1:8080/docs#preview). With the default local keys, enter `demo-editor` as a bearer token. Set `percent` to 90 and leave `confirmed` false. Send the request to see a 422 validation problem. Set `confirmed` to true and resend for a 200. Preview leaves the flag unchanged.
-3. Switch to [Update](http://127.0.0.1:8080/docs#update) only if you intend to change the flag. Requests run directly against your server and can persist data when PostgreSQL is configured.
+1. Open [Read](http://127.0.0.1:8080/reference#read) and send the request with `beta`. The response shows the flag's current value. Try an unknown key to see a 404.
+2. Open [Preview](http://127.0.0.1:8080/reference#preview). With the default local keys, enter `demo-editor` as a bearer token. Set `percent` to 90 and leave `confirmed` false. Send the request to see a 422 validation problem. Set `confirmed` to true and resend for a 200. Preview leaves the flag unchanged.
+3. Switch to [Update](http://127.0.0.1:8080/reference#update) only if you intend to change the flag. Requests run directly against your server and can persist data when PostgreSQL is configured.
 
 The page keeps the credential in its input while you switch operations. It sends credentials on protected requests only. Clear the field or reload to remove it. With custom settings use the keys you configured. The demo credentials work only with the [default settings](authentication.md).
 

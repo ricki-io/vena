@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Tasks API · Vena examples</title>
+  <meta name="description" content="Explore a Tasks API built with Vena. Inspect requests, permissions and example responses, then run the project locally.">
+  <link rel="canonical" href="https://vena.tokyocrew.com/examples">
+  <link rel="icon" href="/mark.svg">
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/examples.css">
+  <script defer src="/examples.js"></script>
+</head>
+<body class="reference">
+  <a class="skip" href="#endpoint">Skip to endpoint</a>
+  <header class="doc-head">
+    <a class="brand" href="/" aria-label="Vena home"><img src="/mark.svg" width="32" height="32" alt="">Vena</a>
+    <span>Examples</span>
+    <a class="button" href="/docs">Documentation →</a>
+  </header>
+  <div class="doc-layout">
+    <aside>
+      <div class="eyebrow">Example project</div>
+      <h2 id="api">Tasks API</h2>
+      <p id="version"></p>
+      <div class="overview">Manage a to-do list with protected routes, validation and PostgreSQL. Choose an endpoint to inspect a sample request and response.</div>
+      <div class="resources">
+        <a href="https://github.com/ricki-io/vena/tree/main/examples/tasks">Run locally ↗</a>
+        <a href="/examples/tasks/openapi.json" download="tasks-openapi.json">OpenAPI JSON ↓</a>
+      </div>
+      <div class="nav-title">Endpoints</div>
+      <nav aria-label="Endpoints" id="endpoints"></nav>
+      <select id="picker" aria-label="Choose an endpoint"></select>
+    </aside>
+    <main id="endpoint" tabindex="-1">
+      <p role="alert" id="error" hidden></p>
+      <div id="detail" hidden>
+        <div class="eyebrow" id="operation"></div>
+        <h1 id="summary"></h1>
+        <div class="route"><span class="method" id="method"></span><code id="path"></code></div>
+        <div class="panes">
+          <form id="request">
+            <h2>Request</h2>
+            <div id="inputs"></div>
+            <div id="auth" hidden>
+              <p class="help">Required scope <code id="scope"></code></p>
+            </div>
+            <div id="body" hidden>
+              <label for="payload">Request body <code id="media"></code></label>
+              <textarea rows="7" id="payload" spellcheck="false"></textarea>
+              <div id="fields" class="help"></div>
+            </div>
+            <p id="warning" class="help">Read-only preview. <a href="/docs#openapi"><u>How Vena generates API docs</u></a></p>
+            <button type="submit" class="button primary" id="send">View response <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2 10h15m-6-6 6 6-6 6"/></svg></button>
+          </form>
+          <section aria-label="Responses">
+            <h2>Response</h2>
+            <div class="console">
+              <div class="tabs">
+                <button id="schema-tab" aria-pressed="true">Schema</button>
+                <button id="live-tab" aria-pressed="false">Example</button>
+              </div>
+              <div id="schema-pane">
+                <select aria-label="Response status" id="codes"></select>
+                <pre tabindex="0" id="shape"></pre>
+              </div>
+              <div id="live-pane" hidden>
+                <div id="http-status"></div>
+                <pre tabindex="0" id="output"></pre>
+              </div>
+            </div>
+          </section>
+        </div>
+      </div>
+    </main>
+  </div>
+</body>
+</html>

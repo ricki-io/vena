@@ -1,3 +1,7 @@
+// Preserve links to the API operations previously published under /docs.
+if (['#health','#list_tasks','#show_task','#create_task','#update_task','#delete_task'].includes(location.hash)) {
+  location.replace('/examples' + location.hash);
+}
 const chapters = Array.from(document.querySelectorAll('article'));
 const byId = id => document.getElementById(id);
 const title = page => page.querySelector('h1').textContent;
@@ -58,7 +62,7 @@ function show() {
     if (i === j) link.setAttribute('aria-current','page');
     else link.removeAttribute('aria-current');
   });
-  document.title = title(current) + ' · Vena guide';
+  document.title = title(current) + ' · Vena documentation';
   byId('progress').textContent = 'Vena 0.1.0   /   Chapter ' + (i+1) + ' of ' + chapters.length;
   picker.value = current.id;
   adjacent('previous',chapters[i-1],'← TITLE');

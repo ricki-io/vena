@@ -55,7 +55,7 @@ async function run() {
   } catch {
     status.classList.add('bad');
     status.textContent = 'Unavailable';
-    display('Could not load the sample task. Try again.');
+    display('Could not load the sample health check. Try again.');
   } finally { button.disabled = false; }
 }
 select('#run').onclick = run;

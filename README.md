@@ -1,8 +1,8 @@
 # Vena · a small API framework for Blood
 
-**Declare a route once. Review who can call it alongside the contract.** Vena is an experimental Blood 0.0.22 package and a working feature-flag API.
+Vena is an experimental API framework for Blood 0.0.22. Define typed routes and access rules together, then generate an interactive OpenAPI reference from those declarations.
 
-[Release packages](https://github.com/ricki-io/vena/releases/tag/v0.1.0) · [Tasks example](examples/tasks/README.md) · [Run the landing page](#run-the-demo) · [Interactive docs and OpenAPI](docs/openapi.md) · [CLI guide](docs/cli.md)
+[Framework documentation](https://vena.tokyocrew.com/docs) · [Examples](https://vena.tokyocrew.com/examples) · [Release packages](https://github.com/ricki-io/vena/releases/tag/v0.1.0) · [Tasks example](examples/tasks/README.md) · [Run the landing page](#run-the-demo) · [Interactive docs and OpenAPI](docs/openapi.md) · [CLI guide](docs/cli.md)
 
 ## Install Vena 0.1.0
 
@@ -101,7 +101,7 @@ From the framework checkout, inspect the routes and start the development server
 ./bin/vena dev
 ```
 
-Open the [Vena landing page](http://127.0.0.1:8080/) to explore a sample Tasks API request. The [developer guide](http://127.0.0.1:8080/guide) covers installation through deployment. The [local feature-flag reference](http://127.0.0.1:8080/docs) lets you edit requests and inspect real responses. Export the same document without starting a server using `./bin/vena openapi > openapi.json`.
+The [framework documentation](http://127.0.0.1:8080/docs) covers installation through deployment. The [Examples page](http://127.0.0.1:8080/examples) shows the Tasks API with read-only requests and responses. The [local demo reference](http://127.0.0.1:8080/reference) lets you edit requests and inspect real responses. Export the same document without starting a server using `./bin/vena openapi > openapi.json`.
 
 The first dependency fetch uses GitHub. The demo binds to loopback on port 8080 by default. To persist changes across restarts, set `VENA_DATABASE_URL` to a **dedicated local PostgreSQL database** before starting the demo. Startup applies migrations automatically. See [PostgreSQL and the query builder](docs/database.md) for setup, transactions and a disposable integration test.
 

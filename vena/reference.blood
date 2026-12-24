@@ -10,7 +10,8 @@ priv fn page(path: [u8], document: str, landing: bool) -> Option<http.Response> 
     if std.bytes.eq(path, "/openapi.json") {
         return .Some(http.Response.text(200, document.clone()).with_content_type("application/json"))
     }
-    if std.bytes.eq(path, "/docs") || std.bytes.eq(path, "/docs/") || (!landing && std.bytes.eq(path, "/")) {
+    let docs = std.bytes.eq(path, "/docs") || std.bytes.eq(path, "/docs/")
+    if (!landing && (docs || std.bytes.eq(path, "/"))) || (landing && std.bytes.eq(path, "/reference")) {
         return .Some(asset("docs.html", "text/html; charset=utf-8"))
     }
     if std.bytes.eq(path, "/docs.js") { return .Some(asset("docs.js", "text/javascript")) }
@@ -18,8 +19,12 @@ priv fn page(path: [u8], document: str, landing: bool) -> Option<http.Response> 
     if std.bytes.eq(path, "/mark.svg") { return .Some(asset("mark.svg", "image/svg+xml")) }
     if std.bytes.eq(path, "/inter.woff2") { return .Some(asset("inter.woff2", "font/woff2")) }
     if landing {
-        if std.bytes.eq(path, "/task-example.json") { return .Some(asset("task-example.json", "application/json")) }
-        if std.bytes.eq(path, "/guide") || std.bytes.eq(path, "/guide/") { return .Some(asset("guide.html", "text/html; charset=utf-8")) }
+        if std.bytes.eq(path, "/health-example.json") { return .Some(asset("health-example.json", "application/json")) }
+        if std.bytes.eq(path, "/examples") || std.bytes.eq(path, "/examples/") { return .Some(asset("examples.html", "text/html; charset=utf-8")) }
+        if std.bytes.eq(path, "/examples/tasks/openapi.json") { return .Some(asset("tasks-openapi.json", "application/json")) }
+        if std.bytes.eq(path, "/examples.js") { return .Some(asset("examples.js", "text/javascript")) }
+        if std.bytes.eq(path, "/examples.css") { return .Some(asset("examples.css", "text/css")) }
+        if docs || std.bytes.eq(path, "/guide") || std.bytes.eq(path, "/guide/") { return .Some(asset("guide.html", "text/html; charset=utf-8")) }
         if std.bytes.eq(path, "/guide.css") { return .Some(asset("guide.css", "text/css")) }
         if std.bytes.eq(path, "/guide.js") { return .Some(asset("guide.js", "text/javascript")) }
         if std.bytes.eq(path, "/") { return .Some(asset("index.html", "text/html; charset=utf-8")) }

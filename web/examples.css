@@ -1,0 +1,16 @@
+.reference aside .eyebrow{margin:0 14px 12px}
+.overview{color:var(--muted);font-size:14px;line-height:1.55;margin:20px 14px 14px}
+.resources{display:flex;flex-wrap:wrap;gap:12px 18px;font-size:13px;font-weight:550;margin:0 14px;color:#ac1825}
+.resources a:hover{text-decoration:underline;text-underline-offset:3px}
+.nav-title{margin-top:32px}
+@media(max-width:760px){
+  .reference aside .eyebrow,.overview,.resources{margin-inline:0}
+  .overview{margin-block:12px;font-size:13px}
+  .resources{margin-bottom:5px}
+  .reference aside p{display:inline-block}
+}
+@media(max-width:360px){
+  .doc-head .brand{font-size:22px}
+  .doc-head .button{padding-inline:8px;font-size:12px}
+  .reference aside p{display:block;margin-left:0}
+}
