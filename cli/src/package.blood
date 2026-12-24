@@ -1,0 +1,4 @@
+Package {
+    name: "tool"
+    entry: "tool.main"
+}

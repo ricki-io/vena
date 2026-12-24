@@ -1,0 +1,5 @@
+namespace app
+
+layer Handlers: Api {
+    fn health() -> Health { Health { service: "__PROJECT__", status: "ok" } }
+}

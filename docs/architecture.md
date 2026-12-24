@@ -8,6 +8,7 @@ The demo registers layers from the handler outwards. A request enters the last w
 
 ```text
 Blood HTTP parser and router
+  → RequestLog             starts timing when VENA_LOG is enabled
   → Intercept.before       NoCache lets the request through
   → Problems               wraps the inner response
   → Reference              serves the public docs and landing page on unmatched reads
@@ -17,6 +18,7 @@ Blood HTTP parser and router
     → Storage              reads or writes through Memory or Postgres
   ← Problems               normalizes errors
   ← Intercept.after        sets Cache-Control on every application response
+  ← RequestLog             records the route pattern, status and elapsed time
 ```
 
 For example, an anonymous PUT with malformed JSON gets a 401 challenge. The same request with the editor token gets a 422 validation error. An oversized body can get 413 before either check because the HTTP parser enforces its limit first.

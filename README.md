@@ -6,7 +6,7 @@
 
 ## Create an API
 
-Install [Blood 0.0.22](https://github.com/anomalyco/blood/releases/tag/v0.0.22) with its [platform prerequisites](https://github.com/anomalyco/blood#get-started) and Python 3.9 or later. Run these commands from the Vena checkout on macOS or Linux.
+Install [Blood 0.0.22](https://github.com/anomalyco/blood/releases/tag/v0.0.22) with its [platform prerequisites](https://github.com/anomalyco/blood#get-started) and Git. The shell launcher compiles the Blood CLI on first use. Run these commands from the Vena checkout on macOS or Linux.
 
 ```sh
 ./bin/vena new ../books-api
@@ -15,9 +15,21 @@ cd ../books-api
 ./bin/vena dev
 ```
 
-Open [the interactive reference](http://127.0.0.1:8080/docs) and send a GET to [the health endpoint](http://127.0.0.1:8080/v1/health). Edit `app/main.blood` and save to rebuild and restart. A failed build keeps the last working server running. Press Ctrl-C to stop.
+Open [the interactive reference](http://127.0.0.1:8080/docs) and send a GET to [the health endpoint](http://127.0.0.1:8080/v1/health). Edit `app/controllers/health.blood` and save to rebuild and restart. A failed build keeps the last working server running. Press Ctrl-C to stop.
 
-The starter includes Vena source, a pinned workspace, two HTTP tests and its own CLI. [The CLI guide](docs/cli.md) covers the compiler path, route listing, port selection, builds and reload behavior.
+From a Git checkout, the starter pins Vena to the current commit using the local repository path. Use `--vendor` for a portable snapshot or `--git URL COMMIT` for a shared HTTPS repository. Extracted source archives default to a snapshot.
+
+## Generate your first components
+
+```sh
+./bin/vena make controller Book
+./bin/vena make model Book
+./bin/vena make middleware Audit
+./bin/vena make migration CreateBooks
+./bin/vena check
+```
+
+Register the route in `app/services/api.blood`. The [CLI guide](docs/cli.md) explains how to wire each generated file. Copy `.env.example` to `.env` for local settings and request logging. Process variables take precedence.
 
 ## The feature-flag demo
 
@@ -120,33 +132,34 @@ bundle Api = { Handlers, Flags.App, Flags.Policy }
 bundle Demo = { Memory, Api }
 bundle Responses = { vena.Problems, NoCache, vena.Intercept }
 
-pub fn main() needs { std.sys.Env } fails { std.sys.IoError, http.RouteConflict, vena.AuthError, vena.InvalidPort } {
-    let port = vena.server_port(std.sys.Env.var_bytes("VENA_PORT"))?
-    let ring = configured_keys()?
+provide { std.sys.Host } {
+    let (settings, config) = vena.configure()?
+    let port = config.port
+    let ring = configured_keys(settings)?
     let quota = vena.Quota.per_minute(60, 20)?
     provide {
-        std.sys.Host, Demo, vena.ApiKeys(move ring), vena.Scoped(move quota),
-        vena.Guard(Flags.contract()), Responses,
+        Demo, vena.ApiKeys(move ring), vena.Scoped(move quota),
+        vena.Guard(Flags.contract()), Responses, vena.RequestLog(config.log_requests),
     } {
         std.sys.Stdio.eprintln(vena.inventory(Flags.contract()))
         std.sys.Stdio.eprintln("http://127.0.0.1:$port/v1/flags/beta")
-        let options = http.ServeOptions { config: http.Config { max_body: BODY_LIMIT } }
+        let options = http.ServeOptions { config: http.Config { max_body: config.max_body } }
         http.serve_with(port, options, { _ => .Continue })?
     }
 }
 ```
 
-The [full demo](demo/main.blood) also sets a 16 KiB request body limit. The [integration tests](demo/main_tests.blood) use Blood's loopback client and raw requests. The [middleware tests](vena/middleware_tests.blood) show early returns and error handling.
+The [full demo](demo/main.blood) defaults to a 16 KiB request body limit. The [integration tests](demo/main_tests.blood) use Blood's loopback client and raw requests. The [middleware tests](vena/middleware_tests.blood) show early returns and error handling.
 
 ## Verify this checkout
 
 ```sh
 sh scripts/check.sh
-python3 scripts/check-cli.py
-python3 scripts/check-postgres.py
+sh scripts/check-cli.sh
+sh scripts/check-postgres.sh
 ```
 
-The first command checks and tests the Blood workspace, builds `.blood/flags` and verifies compile-time errors. The CLI test creates a temporary API and exercises the real compiler and server. The last test needs [PostgreSQL server tools](docs/database.md#run-the-postgresql-test).
+The integration scripts use curl. The first command checks and tests both Blood workspaces, builds `.blood/flags` and verifies compile-time errors. The CLI test creates a temporary API and exercises the real compiler and server. The last test needs [PostgreSQL server tools](docs/database.md#run-the-postgresql-test).
 
 ## Local development only
 

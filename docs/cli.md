@@ -1,52 +1,93 @@
 # The Vena CLI
 
-Use `./bin/vena` from the framework checkout or a generated project. To run `vena` from anywhere, add the checkout's `bin` directory to your shell's PATH for the current session.
+The CLI and development watcher are written in Blood. On macOS or Linux, `bin/vena` uses a short shell launcher to compile the CLI on first use and after source changes. The executable stays in `cli/.blood/`. Install Blood 0.0.22 and Git. The launcher checks `BLOOD_BIN` (an executable path), PATH, the checkout's `.blood/toolchain/bin` and `~/.blood/bin` in that order.
+
+To use `vena` from another directory, run this from the framework checkout. The second PATH entry makes a checkout-local compiler available to new projects too.
 
 ```sh
-export PATH="$PWD/bin:$PATH"
+export PATH="$PWD/bin:$PWD/.blood/toolchain/bin:$PATH"
 vena --help
+vena new ../books-api
+cd ../books-api
+./bin/vena test
+./bin/vena routes
+# public GET /v1/health -> health (200)
+./bin/vena dev --port 9000
 ```
 
-The CLI uses Python 3.9+ and the standard library on macOS and Linux. It looks for the Blood compiler in `BLOOD_BIN` (an executable path), on PATH, in the CLI checkout's `.blood/toolchain/bin`, then in `~/.blood/bin`. Use Blood 0.0.22, the version pinned in the workspace. If you have a checkout-local compiler, add it to PATH before switching directories so the generated CLI can use it too.
+Run `curl http://127.0.0.1:9000/v1/health` in a second terminal. Expect `{"service":"books-api","status":"ok"}`. Edit the status in `app/controllers/health.blood`, save and repeat the request after the rebuild. Update `app/main_tests.blood` to match intentional changes.
+
+## Choose a dependency source
+
+Run `new` from the framework CLI. The parent directory must exist. Use a new folder name that starts with an ASCII letter and contains up to 63 letters, digits, underscores or hyphens.
+
+- From a Git checkout, `vena new ../books-api` pins the current committed revision as a Blood Git dependency. The manifest uses a local `file://` URL and the `vena` subdirectory. Uncommitted framework edits are excluded. Other machines need access to that URL to fetch the package.
+- For a shared project, `vena new ../books-api --git "$VENA_REPO" "$VENA_COMMIT"` takes a credential-free HTTPS Git URL and a full 40-character lowercase commit ID. Use a trusted repository containing this version of Vena. The CLI runs `blood pkg lock`. Commit `app/package.blood` and `package.lock` together. To upgrade, change the revision, lock again and run the tests.
+- `vena new ../books-api --vendor` copies the current runtime into `vena/`. This is the default from an extracted source archive. Commit the snapshot with the app and update it explicitly. Blood still fetches the locked upstream packages on a cold cache.
+
+Every project gets its own CLI source, launcher, web assets and templates for local settings. Those files stay at the version used to create the app when you change the runtime pin.
+
+## Generate code
 
 ```sh
-export PATH="$PWD/.blood/toolchain/bin:$PATH"
+./bin/vena make controller Book
+./bin/vena make model Book
+./bin/vena make middleware Audit
+./bin/vena make migration CreateBooks
+./bin/vena check
 ```
+
+Generators accept PascalCase ASCII names and refuse to overwrite files. They write to `app/` in a new project or `demo/` in the framework checkout. Registration stays explicit.
+
+| File in a new project | Next step |
+| --- | --- |
+| `controllers/book.blood` | Declare a route in `services/api.blood` with a public or scoped access rule. Call `BookController.index()` from its implementation in `Handlers`. |
+| `models/book.blood` | Edit the fields. Add `Book.schema()` to `specification()` in `main.blood` when exposing the type over HTTP. |
+| `middleware/audit.blood` | Implement the hooks. Provide `Audit, vena.Intercept` around the app. |
+| `migrations/create_books.blood` | Review the generated SQL and version. Add `migration_create_books()` to the ordered `sql.migrate` list in a database-backed service. Generation never connects to a database. |
 
 ## Commands
 
+Each command finds the closest enclosing Vena workspace and uses `app.main` for projects or `demo.main` for the demo. The initial fetch requires network access or a populated Blood package cache.
+
 | Command | Behavior |
 | --- | --- |
-| `vena new ../books-api` | Create an independent API in a new folder. Available from the framework CLI. |
 | `vena check` | Fetch locked dependencies and run Blood's type and ownership checks. |
 | `vena test` | Run workspace tests, including the starter's loopback HTTP tests. |
-| `vena routes` | Build and print the compiled contract to stdout. Compiler messages go to stderr. |
+| `vena routes` | Print the compiled contract to stdout. Compiler messages go to stderr. |
 | `vena openapi` | Write the [OpenAPI 3.1 document](openapi.md) to stdout. |
 | `vena dev` | Build and serve on loopback. Watch for edits and restart after successful builds. |
 | `vena dev --port 9000 --no-reload` | Build once, run on the chosen port and exit on build failure. |
 | `vena build` | Build `.blood/server`. Keep `web/` in the working directory for browser pages. |
 | `vena build --release` | Build the optimized executable at the same path. |
 
-## From a new directory to a response
+Both apps handle `--routes` and `--openapi` before reading settings, connecting to a database or listening. Keep these branches in custom entry points to support the corresponding commands.
 
-```sh
-vena new ../books-api
-cd ../books-api
-vena routes
-# public GET /v1/health -> health (200)
-vena dev --port 9000
+## Configuration and logs
+
+Copy `.env.example` to `.env` at the workspace root to customize local settings. The file is optional and ignored by Git. Run a compiled server from that directory. Process variables override file values, including explicit empty strings. The CLI's `--port` takes precedence over both.
+
+| Setting | Default | Accepted values |
+| --- | --- | --- |
+| `VENA_PORT` | 8080 | 1 through 65535 |
+| `VENA_BODY_LIMIT` | 16384 | 1 through 16777216 bytes |
+| `VENA_LOG` | false | true, false, 1 or 0 |
+
+Use one UTF-8 `KEY=value` per line. Blank lines and lines beginning with `#` are ignored. Matching single or double quotes preserve surrounding spaces. Values are literal, with no interpolation or shell execution. Invalid or repeated keys stop startup. The demo also reads the [API keys](authentication.md) and [database URL](database.md) this way.
+
+Inside a `std.sys.Host` provider, `vena.configure()` returns the settings and a typed `vena.ServerConfig`. You can validate application settings alongside the server defaults.
+
+```blood
+let (settings, config) = vena.configure()?
+let region = settings.get("REGION")? ?? "local"
+let page_size = settings.number("PAGE_SIZE", 20, 1, 100)?
+let previews = settings.flag("PREVIEWS", false)?
 ```
 
-In a second terminal run `curl http://127.0.0.1:9000/v1/health`. Expect `{"service":"books-api","status":"ok"}`. Edit the status in `app/main.blood`, save and repeat the request after the rebuild. Update `app/main_tests.blood` to match intentional changes.
+The outer `vena.RequestLog(config.log_requests)` layer writes method, route pattern, status and elapsed microseconds to stderr when enabled. An example entry is `GET /v1/flags/{key} 200 82us`. It uses `<unmatched>` for unmatched paths and omits path values, query strings, headers and bodies. Requests rejected by the HTTP parser before dispatch bypass this layer.
 
-The parent directory must exist. Choose a new folder name that starts with an ASCII letter and contains up to 63 letters, digits, underscores or hyphens. The generator refuses existing paths. It copies Vena's runtime sources into `vena/` and includes its own lockfile without the demo's PostgreSQL dependencies. New projects do not track later changes in the framework checkout. Review and update the snapshot and dependency manifests together when upgrading.
+## Reload behavior
 
-## Development behavior
+The watcher polls Blood files under `app/`, `demo/` and `vena/`, plus root Blood files, `package.lock` and `.env`. It skips hidden subdirectories. Restart the CLI after changing exported environment variables.
 
-- Commands find the nearest parent `workspace.blood` and use `app.main` for generated projects or `demo.main` for the framework checkout. Keep those entry points when editing the examples. The first dependency fetch needs network access or a populated Blood package cache.
-- Both apps accept `--routes` before reading settings or starting the listener. They print `vena.inventory` from the same generated contract that the guard uses. Keep that branch in custom entry points to support `vena routes`.
-- The `--openapi` branch exports the reference before normal server startup. Visit `/docs` on a running project to try the same operations.
-- Port selection uses `--port`, then `VENA_PORT`, then 8080. Values must be between 1 and 65535. Stop an existing listener or choose a free port.
-- The watcher polls the app, demo and framework source directories, `workspace.blood` and `package.lock`. It ignores hidden subdirectories. Changes to exported environment variables require restarting the CLI.
-- While a new executable compiles, requests still reach the previous process. On success Vena stops that process and launches the replacement. There can be a short gap between them. In-memory flags and quotas reset. The demo reruns its database migration check if PostgreSQL is configured.
-- Compile errors leave the watcher active. A server that exits after a successful build stops the CLI, including on invalid startup settings or a port conflict. Inspect the error, correct the settings and restart. Ctrl-C stops the watcher and its server.
+Requests reach the previous process during compilation. Compile errors leave the watcher active. A successful build stops the old process and launches the replacement, with a possible short gap. In-memory flags and quotas reset. PostgreSQL mode rechecks migrations. If the replacement exits, for example on invalid settings or a port conflict, fix the error and restart. Ctrl-C stops the watcher and its server.

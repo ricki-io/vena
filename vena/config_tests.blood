@@ -1,0 +1,44 @@
+namespace vena
+
+test "file values support quotes, blanks, comments and embedded equals" {
+    let settings = Settings.parse("# comment\r\n URL = 'x=y#z'\nEMPTY=\nVALUE=\" padding \"\n")?
+    provide { std.sys.Env.Empty } {
+        assert settings.get("URL")? == .Some("x=y#z")
+        assert settings.get("EMPTY")? == .Some("")
+        assert settings.get("VALUE")? == .Some(" padding ")
+        assert settings.get("MISSING")? is .None
+    }
+}
+
+test "process values override a dotenv file before type validation" {
+    let settings = Settings.parse("VENA_PORT=bad\nVENA_LOG=true\nVENA_BODY_LIMIT=1024\nKEY=default")?
+    let env = std.sys.EnvMap.empty().set("VENA_PORT", "9000")?.set("KEY", "")?
+    provide { std.sys.Env.Fixed(move env) } {
+        let config = settings.server()?
+        assert config.port == 9000 && config.log_requests && config.max_body == 1024
+        assert settings.get("KEY")? == .Some("")
+    }
+}
+
+test "invalid settings fail without including values in diagnostics" {
+    for line in ["KEY=1\nKEY=secret", "1BAD=secret", "BAD LINE secret", "KEY='secret"] {
+        let error = (try Settings.parse(line)).err() ?? fail std.NotFound {}
+        assert !std.text.contains(error.path, "secret")
+    }
+    provide { std.sys.Env.Empty } {
+        for line in ["VENA_PORT=", "VENA_PORT=0", "VENA_PORT=65536", "VENA_LOG=yes", "VENA_BODY_LIMIT=0", "VENA_BODY_LIMIT=16777217"] {
+            let config = Settings.parse(line)?
+            assert (try config.server()) is .Err(_)
+        }
+    }
+}
+
+test "a missing dotenv file uses the usual server defaults" {
+    provide { std.sys.MemFs, std.sys.Env.Empty } {
+        let cfg = Settings.load()?.server()?
+        assert cfg.port == 8080 && cfg.max_body == 16384 && !cfg.log_requests
+        std.sys.write_text(".env", "VENA_PORT=8123\nVENA_LOG=1")?
+        let custom = Settings.load()?.server()?
+        assert custom.port == 8123 && custom.log_requests
+    }
+}

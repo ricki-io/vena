@@ -92,7 +92,7 @@ test "a rejected write cannot mutate the store and authorized validation failure
 test "configured keys replace the public local fixtures" {
     let env = std.sys.EnvMap.empty().set("VENA_READER_KEY", "read-test")?.set("VENA_EDITOR_KEY", "edit-test")?
     provide { std.sys.Env.Fixed(move env) } {
-        let ring = configured_keys()?
+        let ring = configured_keys(vena.Settings.empty())?
         provide {
             Demo, std.sys.Clock.Fixed, vena.ApiKeys(move ring), vena.Scoped(test_quota()?),
             vena.Guard(Flags.contract()), Responses,
@@ -107,10 +107,10 @@ test "configured keys replace the public local fixtures" {
 
 test "incomplete or duplicate environment keys fail startup" {
     provide { std.sys.Env.Fixed(std.sys.EnvMap.empty().set("VENA_EDITOR_KEY", "new-key")?) } {
-        assert (try configured_keys()) is .Err(vena.AuthError.InvalidKey)
+        assert (try configured_keys(vena.Settings.empty())) is .Err(vena.AuthError.InvalidKey)
     }
     let env = std.sys.EnvMap.empty().set("VENA_READER_KEY", "same")?.set("VENA_EDITOR_KEY", "same")?
     provide { std.sys.Env.Fixed(move env) } {
-        assert (try configured_keys()) is .Err(vena.AuthError.DuplicateKey)
+        assert (try configured_keys(vena.Settings.empty())) is .Err(vena.AuthError.DuplicateKey)
     }
 }

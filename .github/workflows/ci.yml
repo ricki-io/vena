@@ -22,8 +22,8 @@ jobs:
       - name: Check, test and build
         run: sh scripts/check.sh
       - name: Scaffold, build and reload a new API
-        run: python3 scripts/check-cli.py
+        run: sh scripts/check-cli.sh
       - name: Test PostgreSQL persistence and rollback
         run: |
           export PATH="$(pg_config --bindir):$PATH"
-          python3 scripts/check-postgres.py
+          sh scripts/check-postgres.sh

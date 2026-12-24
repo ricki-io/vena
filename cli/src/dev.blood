@@ -1,0 +1,115 @@
+namespace tool
+
+// Track edits, replacements, additions and removals, including .env. Ignore
+// hidden build trees and never descend through a symlink.
+priv fn snapshot(dir: str, mut files: Vec<str>, top: bool) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for entry in std.sys.Fs.list(dir)? {
+        let name = entry.name
+        let path = "$dir/$name"
+        if entry.kind is .Dir {
+            if top && name != "app" && name != "demo" && name != "vena" { continue }
+            if !std.text.starts_with(name, ".") { snapshot(path, mut files, false)? }
+        } else if std.text.ends_with(name, ".blood") || name == "package.lock" || name == ".env" {
+            let stat = (try std.sys.Fs.stat(path)).ok() ?? continue
+            files.push("$path:${stat.modified.ns}:${stat.len}:${stat.inode}")
+        }
+    }
+}
+
+priv fn revision(root: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let files: Vec<str> = []
+    snapshot(root, mut files, true)?
+    files
+}
+
+priv fn spawn(cmd: std.sys.Command) -> std.sys.IoChild needs { std.sys.Process } fails { std.sys.IoError } {
+    std.sys.spawn_io(cmd, std.sys.SpawnOptions {
+        stdin: .Null, stdout: .Inherit, stderr: .Inherit, own_group: true, reset_sigpipe: true,
+    })?
+}
+
+priv fn interrupted(watcher: std.sys.SignalWatcher, delay: u64) -> bool
+    needs { std.sys.Signals } fails { std.sys.IoError } {
+    std.sys.Signals.wait(watcher, .Some(delay))? is .Some(_)
+}
+
+priv fn compile_step(cmd: std.sys.Command, watcher: std.sys.SignalWatcher) -> u8
+    needs { std.sys.Process, std.sys.Signals } fails { std.sys.IoError } {
+    let process = spawn(cmd)?
+    defer process.abort()
+    loop {
+        if process.try_wait()? is .Some(exit) { return status(exit) }
+        if interrupted(watcher, 50000000)? { fail invalid("build interrupted") }
+    }
+}
+
+priv fn compile(app: Project, blood: str, binary: str, watcher: std.sys.SignalWatcher) -> u8
+    needs { std.sys.Process, std.sys.Signals, std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.eprintln("vena: building ${app.member}.main")
+    let fetch = compile_step(command(blood, app.root, ["pkg", "fetch"]), watcher)?
+    if fetch != 0 { return fetch }
+    compile_step(command(blood, app.root, ["build", "${app.member}.main", "--dev", "-o", binary.clone()]), watcher)?
+}
+
+priv fn launch(root: str, binary: str, port: str) -> std.sys.IoChild
+    needs { std.sys.Process, std.sys.Env } fails { std.sys.IoError } {
+    let cmd = command(binary, root, [])
+    if port.len() > 0 {
+        let vars: Vec<str> = []
+        for pair in std.sys.Env.vars_bytes() {
+            let key = pair.key.to_str() ?? continue
+            if key == "VENA_PORT" { continue }
+            let value = pair.value.to_str() ?? continue
+            vars.push("$key=$value")
+        }
+        vars.push("VENA_PORT=$port")
+        cmd.env = .Some(vars)
+    }
+    spawn(cmd)?
+}
+
+fn develop(app: Project, blood: str, opts: Options) -> u8 needs {
+    std.sys.Env, std.sys.Process, std.sys.Stdio, std.sys.Fs, std.sys.Signals,
+} fails { std.sys.IoError } {
+    let watcher = std.sys.Signals.open([.Int, .Term, .Hup])?
+    defer { let _ = (try watcher.close()).ok() }
+    let dir = "${app.root}/.blood/dev-${std.sys.Process.pid()}"
+    std.sys.Fs.create_dir_mode(dir, 448)?
+    defer { let _ = (try std.sys.Fs.remove_tree(dir)).ok() }
+    let previous = revision(app.root)?
+    let generation: u64 = 0
+    let binary = "$dir/server-0"
+    loop {
+        let code = compile(app, blood, binary, watcher)?
+        if code == 0 { break }
+        if !opts.reload { return code }
+        std.sys.Stdio.eprintln("vena: build failed, waiting for edits")
+        while revision(app.root)? == previous {
+            if interrupted(watcher, 300000000)? { return 130 }
+        }
+        previous = revision(app.root)?
+    }
+    loop {
+        let active = binary.clone()
+        defer { let _ = (try std.sys.Fs.remove(active)).ok() }
+        let server = launch(app.root, active, opts.port)?
+        defer server.abort()
+        if opts.reload { std.sys.Stdio.eprintln("vena: watching sources and .env (Ctrl-C to stop)") }
+        loop {
+            if server.try_wait()? is .Some(exit) {
+                let code = status(exit)
+                std.sys.Stdio.eprintln("vena: server exited with status $code")
+                return code
+            }
+            if interrupted(watcher, 300000000)? { return 130 }
+            if !opts.reload { continue }
+            let current = revision(app.root)?
+            if previous == current { continue }
+            previous = move current
+            generation += 1
+            binary = "$dir/server-$generation"
+            if compile(app, blood, binary, watcher)? == 0 { break }
+            std.sys.Stdio.eprintln("vena: build failed, keeping the running server")
+        }
+    }
+}

@@ -66,15 +66,11 @@ fn keys(reader: str, editor: str) -> vena.Keyring fails { vena.AuthError } {
 }
 
 // Local demo credentials are used only when both settings are absent.
-fn configured_keys() -> vena.Keyring needs { std.sys.Env } fails { vena.AuthError } {
-    let reader = std.sys.Env.var_bytes("VENA_READER_KEY")
-    let editor = std.sys.Env.var_bytes("VENA_EDITOR_KEY")
+fn configured_keys(settings: vena.Settings) -> vena.Keyring needs { std.sys.Env } fails { vena.AuthError } {
+    let reader = try { settings.get("VENA_READER_KEY")? } catch { _ => fail vena.AuthError.InvalidKey }
+    let editor = try { settings.get("VENA_EDITOR_KEY")? } catch { _ => fail vena.AuthError.InvalidKey }
     if reader is .None && editor is .None { return keys("demo-reader", "demo-editor")? }
-    let a = reader ?? fail vena.AuthError.InvalidKey
-    let b = editor ?? fail vena.AuthError.InvalidKey
-    let read_key = a.to_str() ?? fail vena.AuthError.InvalidKey
-    let edit_key = b.to_str() ?? fail vena.AuthError.InvalidKey
-    keys(read_key, edit_key)?
+    keys(reader ?? fail vena.AuthError.InvalidKey, editor ?? fail vena.AuthError.InvalidKey)?
 }
 
 service Storage {
@@ -146,19 +142,19 @@ bundle Api = { Handlers, Flags.App, Flags.Policy }
 bundle Demo = { Memory, Api }
 bundle Responses = { vena.Problems, NoCache, vena.Intercept }
 
-priv const BODY_LIMIT: u64 = 16 * 1024
-
-fn serve(move ring: vena.Keyring, port: u16) needs {
+fn serve(move ring: vena.Keyring, config: vena.ServerConfig) needs {
     Storage, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio,
 } fails { std.sys.IoError, http.RouteConflict, vena.AuthError } {
+    let port = config.port
     let quota = vena.Quota.per_minute(60, 20)?
     provide {
         Api, vena.ApiKeys(move ring), vena.Scoped(move quota),
         vena.Guard(Flags.contract()), vena.Reference(specification(), true), Responses,
+        vena.RequestLog(config.log_requests),
     } {
         std.sys.Stdio.eprintln(vena.inventory(Flags.contract()))
         std.sys.Stdio.eprintln("http://127.0.0.1:$port/")
-        let options = http.ServeOptions { config: http.Config { max_body: BODY_LIMIT } }
+        let options = http.ServeOptions { config: http.Config { max_body: config.max_body } }
         http.serve_with(port, options, { _ => .Continue })?
     }
 }
@@ -168,7 +164,7 @@ fn specification() -> str {
     vena.openapi(Flags.contract(), "0.1.0", models, |name: str| -> str { Flags.scope(name) })
 }
 
-pub fn main() needs { std.sys.Env } fails { std.sys.IoError, http.RouteConflict, vena.AuthError, vena.InvalidPort, sql.Error } {
+pub fn main() needs { std.sys.Env } fails { std.sys.IoError, http.RouteConflict, vena.AuthError, sql.Error } {
     let args = std.os.args()
     if args.len() == 1 && args[0] == "--openapi" {
         provide { std.sys.Host } { std.sys.Stdio.write_out(specification())? }
@@ -178,20 +174,29 @@ pub fn main() needs { std.sys.Env } fails { std.sys.IoError, http.RouteConflict,
         provide { std.sys.Host } { std.sys.Stdio.write_out(vena.inventory(Flags.contract()))? }
         return
     }
-    let port = vena.server_port(std.sys.Env.var_bytes("VENA_PORT"))?
-    let ring = configured_keys()?
     provide { std.sys.Host } {
-        if std.sys.Env.var_bytes("VENA_DATABASE_URL") is .Some(bytes) {
-            let url = bytes.to_str() ?? fail sql.Error.Usage
-            let pool = sql.pg.Pool.open_url(url)?
+        let (settings, config) = vena.configure()?
+        let ring = try { configured_keys(settings)? } catch {
+            e => {
+                std.sys.Stdio.eprintln("vena: set distinct, valid VENA_READER_KEY and VENA_EDITOR_KEY together")
+                fail e
+            }
+        }
+        if settings.get("VENA_DATABASE_URL")? is .Some(url) {
+            let pool = try { sql.pg.Pool.open_url(url)? } catch {
+                e => {
+                    std.sys.Stdio.eprintln("vena: check VENA_DATABASE_URL")
+                    fail e
+                }
+            }
             defer pool.close()
             provide { sql.pg.Pooled(pool), Postgres } {
                 let applied = sql.migrate(migrations())?
                 std.sys.Stdio.eprintln("PostgreSQL ready, applied $applied migrations")
-                serve(move ring, port)?
+                serve(move ring, config)?
             }
         } else {
-            provide { Memory } { serve(move ring, port)? }
+            provide { Memory } { serve(move ring, config)? }
         }
     }
 }

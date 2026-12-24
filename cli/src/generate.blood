@@ -1,0 +1,73 @@
+namespace tool
+
+priv fn upper(ch: u8) -> bool { ch >= 'A' && ch <= 'Z' }
+
+fn snake(name: str) -> str {
+    let chars: [u8] = name
+    let out = ""
+    for i: u64 in 0u64..chars.len() {
+        if i > 0 && upper(chars[i]) && (!upper(chars[i - 1]) ||
+            (i + 1 < chars.len() && !upper(chars[i + 1]) && letter(chars[i + 1]))) {
+            out.push("_")
+        }
+        out.push(name[i..i+1])
+    }
+    std.text.lower(out)
+}
+
+priv fn source(kind: str, name: str, stem: str, version: i64) -> (str, str) fails { std.sys.IoError } {
+    match kind {
+        "controller" => {
+            let handler = if std.text.ends_with(name, "Controller") { name.clone() } else { "${name}Controller" }
+            ("controllers", "pub struct $handler {}
+
+pub fn $handler.index() -> str {
+    \"$stem\"
+}")
+        }
+        "model" => ("models", "@derive(std.Json, vena.Schema, sql.Row)
+pub struct $name {
+    pub id: i64,
+}"),
+        "middleware" => ("middleware", "pub layer $name: vena.Middleware {
+    fn before(request: http.Request) -> Option<http.Response> { .None }
+
+    fn after(request: http.Request, move response: http.Response) -> http.Response {
+        response
+    }
+}"),
+        "migration" => {
+            let table = (try std.text.strip_prefix(stem, "create_")).ok() ?? stem.clone()
+            ("migrations", "// Review the SQL and register this migration in version order.
+pub fn migration_$stem() -> sql.Migration {
+    sql.Migration {
+        version: $version,
+        name: \"$stem\",
+        up: \"CREATE TABLE \\\"$table\\\" (id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY)\",
+    }
+}")
+        }
+        _ => fail invalid("expected controller, model, middleware or migration"),
+    }
+}
+
+fn generate(app: Project, args: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock }
+    fails { std.sys.IoError } {
+    if args.len() != 3 { fail invalid("make <kind> <Name>") }
+    let name = args[2]
+    let chars: [u8] = name
+    if !valid_name(name, false) || !upper(chars[0]) || std.text.contains(name, "_") {
+        fail invalid("use a PascalCase name with only ASCII letters and digits")
+    }
+    let stem = snake(name)
+    let (dir, body) = source(args[1], name, stem, std.sys.Clock.wall().ns / 1000)?
+    let relative = "${app.member}/$dir/$stem.blood"
+    let path = "${app.root}/$relative"
+    std.sys.Fs.make_dir_all(parent(path))?
+    let fd = std.sys.Fs.open(path, .CreateNew)?
+    defer { let _ = (try std.sys.Fs.close(move fd)).ok() }
+    let text = "namespace ${app.member}\n\n$body\n"
+    std.sys.Fs.write_all(fd, text)?
+    std.sys.Stdio.eprintln("Created $relative")
+    0
+}

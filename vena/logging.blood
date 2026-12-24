@@ -1,0 +1,20 @@
+namespace vena
+
+/// Log the registered pattern only. Path values, headers, queries and bodies
+/// can contain secrets. Unmatched requests get a fixed label.
+pub layer RequestLog(enabled: bool): http.App needs { http.App, std.sys.Clock, std.sys.Stdio } {
+    fn routes(mut builder: http.RouterBuilder) fails { http.RouteConflict } {
+        http.App.routes(mut builder)?
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        if !enabled { return http.App.handle(mut req) }
+        let start = std.sys.Clock.now()
+        let method = http.method_name(req.method())
+        let pattern = if req.match_status == 200 { req.pattern.clone() } else { "<unmatched>" }
+        let res = http.App.handle(mut req)
+        let micros = (std.sys.Clock.now() - start) / 1000
+        std.sys.Stdio.eprintln("$method $pattern ${res.status} ${micros}us")
+        res
+    }
+}

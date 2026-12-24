@@ -1,0 +1,1 @@
+Run `./bin/vena make migration CreateBooks` from the project root. Review the generated DDL and append the returned migration to your service's ordered `sql.migrate` list before starting the listener. Generating a migration never connects to a database.

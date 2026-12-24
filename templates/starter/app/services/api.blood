@@ -1,0 +1,9 @@
+namespace app
+
+@derive(http.Api, vena.Access)
+@http.api(prefix: "/v1", summary: "Your API")
+pub service Api {
+    /// Check that the service is running.
+    @http.get(path: "/health", public: true)
+    fn health() -> Health
+}

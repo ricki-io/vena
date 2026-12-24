@@ -58,12 +58,12 @@ Missing flags return 404. Other database errors produce a generic 500 response. 
 
 ## Run the PostgreSQL test
 
-Install PostgreSQL server tools and Python 3, stop anything on loopback port 8080, then run as a non-root user from the repo root.
+Install PostgreSQL server tools and curl, then run as a non-root user from the repo root.
 
 ```sh
 # Use the server installation's bin directory if it is missing from PATH.
 export PATH="$(pg_config --bindir):$PATH"
-python3 scripts/check-postgres.py
+sh scripts/check-postgres.sh
 ```
 
 On Homebrew, a client-only `libpq` may come first. For PostgreSQL 15 use `export PATH="$(brew --prefix postgresql@15)/bin:$PATH"`. The test uses `initdb`, `pg_ctl` and `psql`. It starts a private temporary cluster on a free loopback port, overrides the demo URL and keys, checks startup failures, persistence, duplicate writes and rollback, then stops the cluster and removes its files.

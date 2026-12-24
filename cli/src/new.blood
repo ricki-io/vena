@@ -1,0 +1,131 @@
+namespace tool
+
+fn letter(ch: u8) -> bool { (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') }
+fn digit(ch: u8) -> bool { ch >= '0' && ch <= '9' }
+
+fn valid_name(name: str, project_name: bool) -> bool {
+    let chars: [u8] = name
+    if chars.len() == 0 || chars.len() > 63 || !letter(chars[0]) { return false }
+    for ch in chars {
+        if letter(ch) || digit(ch) || ch == '_' || (project_name && ch == '-') { continue }
+        return false
+    }
+    true
+}
+
+fn read_text(file: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    try { std.sys.Fs.read_text(file)? } catch {
+        std.Malformed { .. } => fail invalid("invalid UTF-8 in $file"),
+        _ => ?
+    }
+}
+
+priv fn copy(source: str, dest: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let _ = std.sys.Fs.copy_file_with(source, dest, std.sys.CopyOptions { overwrite: .FailIfExists })?
+}
+
+priv fn sources(from_dir: str, to_dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(to_dir)?
+    for item in std.sys.Fs.list(from_dir)? {
+        let file = item.name
+        if std.text.ends_with(file, ".blood") && !std.text.ends_with(file, "_tests.blood") {
+            copy("$from_dir/$file", "$to_dir/$file")?
+        }
+    }
+}
+
+priv fn pinned(url: str, rev: str) -> str fails { std.sys.IoError } {
+    if rev.len() != 40 { fail invalid("expected a full 40-character Git commit") }
+    let bytes: [u8] = rev
+    for ch in bytes {
+        if !digit(ch) && !(ch >= 'a' && ch <= 'f') { fail invalid("invalid Git revision") }
+    }
+    let chars: [u8] = url
+    for ch in chars {
+        if ch < 32 || ch == 34 || ch == 36 || ch == 92 || ch == 127 {
+            fail invalid("unsupported character in Git source")
+        }
+    }
+    "source: .Git { url: \"$url\", rev: \"$rev\", path: \"vena\" }, "
+}
+
+priv fn dependency(home: str, args: [str]) -> str
+    needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    if args.len() == 3 && args[2] == "--vendor" { return "" }
+    if args.len() == 5 && args[2] == "--git" {
+        if !std.text.starts_with(args[3], "https://") || std.text.contains(args[3], "@") ||
+            std.text.contains(args[3], "?") || std.text.contains(args[3], "#") {
+            fail invalid("use an HTTPS repository URL without credentials, query or fragment")
+        }
+        return pinned(args[3], args[4])?
+    }
+    if args.len() != 2 { fail invalid("new <directory> [--vendor | --git <https-url> <commit>]") }
+    if !std.sys.Fs.exists("$home/.git")? { return "" }
+    let git = command("git", home, ["rev-parse", "--verify", "HEAD"])
+    git.stdout = .Capture
+    let result = std.sys.Process.run_status(git)?
+    if status(result.status) != 0 { fail invalid("cannot pin this checkout, try --vendor") }
+    pinned("file://$home", result.stdout.trim())?
+}
+
+priv fn populate(home: str, blood: str, path: str, name: str, source: str) needs {
+    std.sys.Fs, std.sys.Process, std.sys.Stdio,
+} fails { std.sys.IoError } {
+    let starter = "$home/templates/starter"
+    for dir in ["app/controllers", "app/services", "app/models", "app/middleware", "app/migrations", "web", "bin"] {
+        std.sys.Fs.make_dir_all("$path/$dir")?
+    }
+    for file in ["workspace.blood", "README.md", ".env.example", "app/package.blood",
+        "app/main.blood", "app/services/api.blood", "app/main_tests.blood", "app/controllers/health.blood",
+        "app/models/health.blood", "app/middleware/access.blood", "app/migrations/README.md"] {
+        let template = read_text("$starter/$file")?
+        let content = std.text.replace(template, "__PROJECT__", name)
+        if source.len() > 0 && file == "workspace.blood" {
+            content = std.text.replace(content, "[\"vena\", \"app\"]", "[\"app\"]")
+        }
+        if file == "app/package.blood" {
+            content = std.text.replace(content, "name: \"vena\", ", "name: \"vena\", $source")
+        }
+        std.sys.write_text("$path/$file", content)?
+    }
+    sources("$home/cli/src", "$path/cli/src")?
+    copy("$home/cli/workspace.blood", "$path/cli/workspace.blood")?
+    copy("$home/bin/vena", "$path/bin/vena")?
+    for asset in ["docs.html", "docs.js", "styles.css", "inter.woff2", "Inter-LICENSE.txt", "mark.svg"] {
+        copy("$home/web/$asset", "$path/web/$asset")?
+    }
+    std.sys.write_text("$path/.gitignore", ".blood/\n.env\n")?
+    if source.len() == 0 {
+        sources("$home/vena", "$path/vena")?
+        copy("$starter/package.lock", "$path/package.lock")?
+    } else {
+        if run(command(blood, path, ["pkg", "lock"]), true)? != 0 {
+            fail invalid("could not lock the Git dependency, check the source or try --vendor")
+        }
+    }
+}
+
+fn scaffold(home: str, blood: str, args: [str]) -> u8 needs {
+    std.sys.Fs, std.sys.Process, std.sys.Stdio,
+} fails { std.sys.IoError } {
+    if args.len() < 2 { fail invalid("new requires a directory") }
+    if !std.sys.Fs.exists("$home/templates/starter/workspace.blood")? {
+        fail invalid("run new with the Vena framework checkout's CLI")
+    }
+    let path = args[1]
+    let name = (try std.path.file_name(path)).ok() ?? fail invalid("missing project name")
+    if !valid_name(name, true) { fail invalid("use a letter followed by letters, digits, - or _ (63 max)") }
+    let source = dependency(home, args)?
+    // Exclusive create. Never merge into or clean up a pre-existing directory.
+    std.sys.Fs.create_dir_mode(path, 493)?
+    let ready = false
+    defer { if !ready { let _ = (try std.sys.Fs.remove_tree(path)).ok() } }
+    populate(home, blood, path, name, source)?
+    ready = true
+    let mode = if source.len() == 0 { "vendored snapshot" } else { "pinned Git dependency" }
+    std.sys.Stdio.eprintln("Created $name in $path ($mode). Run ./bin/vena test and ./bin/vena dev from that directory.")
+    if std.text.starts_with(blood, "$home/.blood/") {
+        std.sys.Stdio.eprintln("For this checkout-local compiler add $home/.blood/toolchain/bin to PATH first.")
+    }
+    0
+}

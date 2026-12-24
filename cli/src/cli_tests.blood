@@ -1,0 +1,29 @@
+namespace tool
+
+test "scaffolding only accepts safe names" {
+    assert valid_name("my-app_2", true)
+    assert !valid_name("my-app", false)
+    for name in ["", "../Escape", "3app", "Bad Name", ".env", "a/b"] {
+        assert !valid_name(name, true)
+    }
+    assert snake("APIKey") == "api_key"
+    assert snake("CreateBooks") == "create_books"
+}
+
+test "development options validate the explicit port" {
+    let opts = options(["dev", "--no-reload", "--port", "9012"])?
+    assert !opts.reload && opts.port == "9012"
+    assert options(["dev", "--port=1"])?.port == "1"
+    assert options(["dev"])?.reload
+    for port in ["0", "65536", "", "-1", "localhost"] {
+        assert (try options(["dev", "--port", port.clone()])) is .Err(_)
+    }
+    assert (try options(["dev", "--port"])) is .Err(_)
+    assert (try options(["dev", "--unknown"])) is .Err(_)
+}
+
+test "project discovery rejects a directory outside an application" {
+    provide { std.sys.MemFs } {
+        assert (try project()) is .Err(_)
+    }
+}

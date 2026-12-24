@@ -1,0 +1,6 @@
+namespace app
+
+// Public endpoints bypass this layer. Deny any future scoped route until configured.
+layer Deny: vena.Authorizer {
+    fn authorize(scope: str, request: http.Request) -> vena.Decision { .Forbid }
+}

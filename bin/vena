@@ -1,216 +1,32 @@
-#!/usr/bin/env python3
-"""Vena workspace commands for Blood 0.0.22."""
-import argparse
-import os
-from pathlib import Path
-import re
-import shlex
-import shutil
-import signal
-import subprocess
-import sys
-import tempfile
-import time
-
-CLI = Path(__file__).resolve()
-HOME = CLI.parents[1]
-STARTER = HOME / "templates" / "starter"
-
-
-def log(message):
-    print(f"vena: {message}", file=sys.stderr, flush=True)
-
-
-def scaffold(path):
-    name = path.name
-    if not re.fullmatch(r"[a-zA-Z][a-zA-Z0-9_-]{0,62}", name):
-        raise ValueError("use a project name starting with a letter, then letters, numbers, - or _ (63 max)")
-    # Reserve the destination before writing. Never merge with an existing tree.
-    try:
-        path.mkdir()
-    except FileExistsError:
-        raise ValueError(f"{path} already exists") from None
-    try:
-        (path / "app").mkdir()
-        for filename in ("workspace.blood", "package.lock", "README.md", "app/package.blood",
-                         "app/main.blood", "app/main_tests.blood"):
-            content = (STARTER / filename).read_text()
-            (path / filename).write_text(content.replace("__PROJECT__", name))
-        (path / "vena").mkdir()
-        for source in (HOME / "vena").glob("*.blood"):
-            if not source.name.endswith("_tests.blood"):
-                shutil.copyfile(source, path / "vena" / source.name)
-        (path / "web").mkdir()
-        for asset in ("docs.html", "docs.js", "styles.css", "inter.woff2", "Inter-LICENSE.txt", "mark.svg"):
-            shutil.copyfile(HOME / "web" / asset, path / "web" / asset)
-        (path / "bin").mkdir()
-        shutil.copy(CLI, path / "bin" / "vena")
-        (path / ".gitignore").write_text(".blood/\n")
-    except BaseException:
-        shutil.rmtree(path)
-        raise
-    print(f"Created {name}")
-    local = HOME / ".blood" / "toolchain" / "bin"
-    if not os.environ.get("BLOOD_BIN") and not shutil.which("blood") and (local / "blood").is_file():
-        print(f'  export PATH={shlex.quote(str(local))}:"$PATH"')
-    print(f"  cd {shlex.quote(str(path))}\n  ./bin/vena test\n  ./bin/vena dev")
-
-
-def project():
-    here = Path.cwd()
-    for root in (here, *here.parents):
-        if (root / "workspace.blood").is_file():
-            for member in ("app", "demo"):
-                if (root / member / "package.blood").is_file():
-                    return root, f"{member}.main"
-            break
-    raise ValueError("run inside a Vena workspace with an app or demo package")
-
-
-def compiler():
-    if os.environ.get("BLOOD_BIN"):
-        return str(Path(os.environ["BLOOD_BIN"]).expanduser().resolve())
-    found = shutil.which("blood")
-    if found:
-        return str(Path(found).absolute())
-    for directory in (HOME / ".blood" / "toolchain", Path.home() / ".blood"):
-        executable = directory / "bin" / "blood"
-        if executable.is_file():
-            os.environ.setdefault("BLOOD_HOME", str(directory))
-            return str(executable)
-    raise ValueError("install Blood 0.0.22 on PATH or set BLOOD_BIN to the compiler path")
-
-
-def stop(process):
-    if process is not None and process.poll() is None:
-        process.terminate()
-        try:
-            process.wait(timeout=3)
-        except subprocess.TimeoutExpired:
-            process.kill()
-            process.wait()
-
-
-def run(cwd, *args, output=None):
-    child = subprocess.Popen(args, cwd=cwd, stdout=output)
-    try:
-        return child.wait()
-    finally:
-        stop(child)
-
-
-def snapshot(root):
-    files = [root / "workspace.blood", root / "package.lock"]
-    for folder in ("app", "demo", "vena"):
-        for directory, subdirs, names in os.walk(root / folder):
-            subdirs[:] = [d for d in subdirs if not d.startswith(".")]
-            files.extend(Path(directory) / name for name in names if name.endswith(".blood"))
-    result = {}
-    for path in files:
-        try:
-            stat = path.stat()
-        except FileNotFoundError:
-            continue
-        result[path] = (stat.st_mtime_ns, stat.st_size, stat.st_ino)
-    return result
-
-
-def develop(root, entry, blood, args):
-    env = os.environ.copy()
-    if args.port is not None:
-        env["VENA_PORT"] = str(args.port)
-    previous = None
-    server = None
-    with tempfile.TemporaryDirectory(dir=root / ".blood", prefix="dev-") as tmp:
-        generation = 0
-        active = None
-        try:
-            while True:
-                if server is not None and server.poll() is not None:
-                    log(f"server exited with status {server.returncode}")
-                    return server.returncode or 1
-                current = snapshot(root)
-                if current != previous:
-                    previous = current
-                    log("building…" if server is None else "change detected, rebuilding…")
-                    # Keep each running executable intact until its process exits.
-                    generation += 1
-                    binary = Path(tmp) / f"server-{generation}"
-                    status = run(root, blood, "pkg", "fetch")
-                    if not status:
-                        status = run(root, blood, "build", entry, "--dev", "-o", binary)
-                    if status:
-                        if args.no_reload:
-                            return status
-                        log("build failed, " + ("keeping the running server" if server else "waiting for edits"))
-                    else:
-                        stop(server)
-                        if active is not None:
-                            active.unlink()
-                        server = subprocess.Popen([binary], cwd=root, env=env)
-                        active = binary
-                        if args.no_reload:
-                            return server.wait()
-                        log("watching Blood sources and package.lock (Ctrl-C to stop)")
-                time.sleep(0.35)
-        finally:
-            stop(server)
-
-
-def port(value):
-    if not re.fullmatch("[0-9]{1,5}", value) or not 1 <= int(value) <= 65535:
-        raise argparse.ArgumentTypeError("expected a port from 1 to 65535")
-    return int(value)
-
-
-def main():
-    parser = argparse.ArgumentParser(prog="vena", description="Develop a Vena API with Blood.")
-    commands = parser.add_subparsers(dest="command", required=True)
-    if STARTER.is_dir():
-        new = commands.add_parser("new", help="create a standalone API in a new directory")
-        new.add_argument("path", type=Path)
-    commands.add_parser("check", help="check the Blood workspace")
-    commands.add_parser("test", help="run the Blood test suite")
-    commands.add_parser("routes", help="print the compiled route inventory")
-    commands.add_parser("openapi", help="print the OpenAPI 3.1 document as JSON")
-    build = commands.add_parser("build", help="build .blood/server")
-    build.add_argument("--release", action="store_true", help="enable release optimizations")
-    dev = commands.add_parser("dev", help="serve locally and rebuild on edits")
-    dev.add_argument("--port", type=port, help="override VENA_PORT (default 8080)")
-    dev.add_argument("--no-reload", action="store_true", help="build and run once")
-    args = parser.parse_args()
-    if args.command == "new":
-        return scaffold(args.path)
-
-    root, entry = project()
-    blood = compiler()
-    (root / ".blood").mkdir(exist_ok=True)
-    if args.command == "dev":
-        return develop(root, entry, blood, args)
-    status = run(root, blood, "pkg", "fetch", output=sys.stderr)
-    if status:
-        return status
-    if args.command in ("test", "check"):
-        return run(root, blood, args.command)
-    if args.command in ("routes", "openapi"):
-        with tempfile.TemporaryDirectory(dir=root / ".blood", prefix="routes-") as tmp:
-            binary = Path(tmp) / "server"
-            status = run(root, blood, "build", entry, "--dev", "-o", binary, output=sys.stderr)
-            return status or run(root, binary, "--" + args.command)
-    profile = "--release" if args.release else "--dev"
-    return run(root, blood, "build", entry, profile, "-o", root / ".blood" / "server")
-
-
-def terminate(signum, frame):
-    raise SystemExit(128 + signum)
-
-
-if __name__ == "__main__":
-    signal.signal(signal.SIGTERM, terminate)
-    try:
-        sys.exit(main())
-    except KeyboardInterrupt:
-        sys.exit(130)
-    except (OSError, ValueError) as error:
-        log(error)
-        sys.exit(1)
+#!/bin/sh
+# Bootstrap the separate Blood CLI workspace, then hand it the original cwd.
+set -eu
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
+if [ -z "${BLOOD_BIN:-}" ]; then
+    if command -v blood >/dev/null 2>&1; then
+        BLOOD_BIN=$(command -v blood)
+    elif [ -x "$root/.blood/toolchain/bin/blood" ]; then
+        BLOOD_BIN=$root/.blood/toolchain/bin/blood
+        export BLOOD_HOME="${BLOOD_HOME:-$root/.blood/toolchain}"
+    else
+        BLOOD_BIN=$HOME/.blood/bin/blood
+    fi
+fi
+case "$BLOOD_BIN" in
+    /*) ;;
+    *) BLOOD_BIN="$PWD/$BLOOD_BIN" ;;
+esac
+if [ ! -x "$BLOOD_BIN" ]; then
+    echo 'vena: install Blood 0.0.22 on PATH or set BLOOD_BIN' >&2
+    exit 1
+fi
+export BLOOD_BIN
+cli="$root/cli/.blood/vena"
+for source in "$root"/cli/src/*.blood "$root/cli/workspace.blood" "$0"; do
+    if [ ! -x "$cli" ] || [ "$source" -nt "$cli" ]; then
+        (cd "$root/cli" && "$BLOOD_BIN" build tool.main -o ".blood/vena-$$" >&2 &&
+            mv ".blood/vena-$$" "$cli")
+        break
+    fi
+done
+exec "$cli" "$@"

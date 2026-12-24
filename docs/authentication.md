@@ -17,7 +17,7 @@ The first response is a 200 with the following body.
 
 The editor also has `flags.write`. GET on a flag is public. GET on its history needs `flags.history`. PUT and POST preview both need `flags.write`. GET /v1/me needs `identity.read`.
 
-To replace the demo keys, set **both** `VENA_READER_KEY` and `VENA_EDITOR_KEY` in the server environment and restart. Providing only one, setting an empty or malformed value, or assigning the same key twice stops startup. Both variables absent enables the demo credentials. The keyring takes a snapshot at startup and does not reload running processes.
+To replace the demo keys, set **both** `VENA_READER_KEY` and `VENA_EDITOR_KEY` in the server environment or [local settings file](cli.md#configuration-and-logs) and restart. Providing only one, setting an empty or malformed value, or assigning the same key twice stops startup. Both variables absent enables the demo credentials. The keyring takes a snapshot at startup and does not reload running processes.
 
 Use exactly one credential header. Vena treats header names and the Bearer scheme case-insensitively. Key values are case-sensitive and accept 1–256 ASCII letters, digits or the characters `-._~`. These are syntax limits. Never use short test strings as real credentials. Duplicate headers, mixed methods and comma-joined values are rejected on protected routes. The registry ignores query parameters and cookies.
 
@@ -37,13 +37,14 @@ fn keys(reader: str, editor: str) -> vena.Keyring fails { vena.AuthError } {
 Inside the host entry point, provide the service implementation, generated app and policy, API key resolver, quota, guard and response layers together. The [full demo](../demo/main.blood) also sets a request body limit.
 
 ```blood
-let ring = configured_keys()?
+let (settings, config) = vena.configure()?
+let ring = configured_keys(settings)?
 let quota = vena.Quota.per_minute(60, 20)?
 provide {
-    std.sys.Host, Demo, vena.ApiKeys(move ring), vena.Scoped(move quota),
+    Demo, vena.ApiKeys(move ring), vena.Scoped(move quota),
     vena.Guard(Flags.contract()), Responses,
 } {
-    http.serve(8080)?
+    http.serve(config.port)?
 }
 ```
 
