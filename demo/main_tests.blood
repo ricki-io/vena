@@ -3,7 +3,7 @@ namespace demo
 priv const PATH: str = "/v1/flags/beta"
 
 test "changing access or adding an endpoint requires reviewing the inventory" {
-    let expected = "public GET /v1/flags/{key} -> read (200)\npolicy PUT /v1/flags/{key} -> update (200)\npolicy GET /v1/flags/{key}/history -> history (200)\n"
+    let expected = "public GET /v1/flags/{key} -> read (200)\npolicy PUT /v1/flags/{key} -> update (200)\npolicy GET /v1/flags/{key}/history -> history (200)\npolicy POST /v1/flags/{key}/preview -> preview (200)\n"
     assert vena.inventory(Flags.contract()) == expected
 }
 
@@ -133,5 +133,64 @@ test "the generated policy denies unknown operation names even for an editor" {
     provide { Demo, vena.Guard(move contract) } {
         let req = http.TestReq.put(PATH).bearer("demo-editor").json(Change { enabled: true })
         assert http.call_req(req).status == 403
+    }
+}
+
+priv fn preview_request(body: str) -> http.TestReq {
+    http.TestReq.post("$PATH/preview").bearer("demo-editor").body_json(body)
+}
+
+test "preview returns a single problem listing missing fields" {
+    provide { Demo, vena.Guard(Flags.contract()), Responses } {
+        let res = http.call_req(preview_request("{}"))
+        assert res.status == 422 && res.content_type() == .Some(http.PROBLEM_MEDIA_TYPE)
+        assert res.header("Cache-Control") == .Some("no-store")
+        let detail = res.json<vena.ValidationProblem>()?
+        assert detail.problem.status == .Some(422) && detail.problem.title == "Validation failed"
+        assert detail.errors.len() == 2
+        assert detail.errors[0].field == "audience" && detail.errors[0].code == "required"
+        assert detail.errors[1].field == "percent" && detail.errors[1].code == "required"
+    }
+}
+
+test "a custom rule joins field errors without echoing the submitted input" {
+    provide { Demo, vena.Guard(Flags.contract()), Responses } {
+        let body = r#"{"audience":"internal-only-cohort-name-that-is-too-long-for-this-input","percent":51}"#
+        let res = http.call_req(preview_request(body))
+        assert res.status == 422
+        assert !std.text.contains(res.body_text()?, "internal-only")
+        let detail = res.json<vena.ValidationProblem>()?
+        assert detail.errors.len() == 2
+        assert detail.errors[0].code == "max_len"
+        assert detail.errors[1].field == "confirmed"
+        assert detail.errors[1].code == "confirmation_required"
+    }
+}
+
+test "the preview accepts inclusive boundaries and never updates history" {
+    provide { Demo, vena.Guard(Flags.contract()), Responses } {
+        for body in [r#"{"audience":"QA","percent":1}"#, r#"{"audience":"QA","percent":50}"#,
+                     r#"{"audience":"QA","percent":100,"confirmed":true}"#] {
+            let res = http.call_req(preview_request(body))
+            assert res.status == 200
+            let preview = res.json<Preview>()?
+            assert preview.key == "beta" && preview.audience == "QA"
+        }
+        let history = http.call_req(http.TestReq.get("$PATH/history").bearer("demo-reader"))
+        assert history.json<Vec<Flag>>()?.len() == 1
+        assert !http.call_req(http.TestReq.get(PATH)).json<Flag>()?.enabled
+    }
+}
+
+test "access checks precede validation and invalid JSON retains Blood decoding errors" {
+    provide { Demo, vena.Guard(Flags.contract()), Responses } {
+        let req = http.TestReq.post("$PATH/preview").body_json("{}")
+        assert http.call_req(req).status == 401
+        let reader = http.TestReq.post("$PATH/preview").bearer("demo-reader").body_json("{}")
+        assert http.call_req(reader).status == 403
+        let bad = http.call_req(preview_request(r#"{"percent":"many"}"#))
+        assert bad.status == 422
+        assert bad.json<http.JsonBodyProblem>()?.field == .Some("percent")
+        assert http.call_req(preview_request("{")).status == 422
     }
 }

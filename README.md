@@ -22,6 +22,12 @@ pub service Flags {
     @http.get(path: "/flags/{key}/history")
     @vena.auth(scope: "flags.history")
     fn history(key: str) -> Vec<Flag> fails { std.NotFound }
+
+    /// Check a proposed rollout without changing the flag.
+    @http.post(path: "/flags/{key}/preview")
+    @http.body(plan)
+    @vena.auth(scope: "flags.write")
+    fn preview(key: str, plan: Rollout) -> Preview fails { std.NotFound, http.Answered }
 }
 ```
 
@@ -36,7 +42,7 @@ sh scripts/check.sh
 ./.blood/flags
 ```
 
-The check script fetches dependencies, checks the workspace, runs the tests, builds the demo and verifies six invalid declarations. The first fetch uses GitHub. The workspace pins the compiler and `package.lock` pins the dependencies. The server binds to 127.0.0.1 on port 8080. Stop it with Ctrl-C.
+The check script fetches dependencies, checks the workspace, runs the tests, builds the demo and checks that invalid access and validation rules fail compilation. The first fetch uses GitHub. The workspace pins the compiler and `package.lock` pins the dependencies. The server binds to 127.0.0.1 on port 8080. Stop it with Ctrl-C.
 
 In another terminal, try a public read, a denied write, a successful write and a history query.
 
@@ -55,12 +61,23 @@ Expect 200, 401, 200 and 200. The history starts with `false` and ends with `tru
 | GET /v1/flags/beta | 200 | 200 | 200 |
 | PUT /v1/flags/beta with valid JSON | 401 | 403 | 200 |
 | GET /v1/flags/beta/history | 401 | 200 | 200 |
+| POST /v1/flags/beta/preview with a valid rollout | 401 | 403 | 200 |
+
+## Validate a rollout
+
+```sh
+curl -i -H 'Authorization: Bearer demo-editor' \
+  --json '{"audience":"Q","percent":75}' "$flag/preview"
+```
+
+This returns 422 with separate errors for the short audience and missing confirmation. Use `{"audience":"QA","percent":75,"confirmed":true}` for a successful preview. See the [validation guide](docs/validation.md) for field rules, custom checks and the response format.
 
 ## Build your own API
 
 1. Copy the [demo package](demo/package.blood) into a workspace member. Change its name, entry point and namespace, then register it in `workspace.blood`.
 2. Derive `http.Api` and `vena.Access`. Mark each operation with either `public: true` or `@vena.auth(scope: "...")`. Implement the service in a layer.
 3. Implement `vena.Authorizer` to decide which scopes the caller may use. Wire the generated policy and the matching contract into the guard. Use the same layers in tests.
+4. Derive `vena.Validate` for request types and call `vena.validate(input)?` or `vena.errors(input)` in the handler before changing state.
 
 ```blood
 bundle Demo = { Memory, Flags.App, DemoAuth, Flags.Policy }

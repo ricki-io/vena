@@ -55,6 +55,10 @@ Provide the [guard](../vena/vena.blood) explicitly. Merely declaring a scope doe
 
 Use a separate nested `provide` scope for each additional middleware implementation. Place a middleware that can return plain errors inside `Problems` if its early replies should be normalized. Place final response header changes outside `Problems` so they run after any replacement. A middleware that runs outside the guard must never serve protected data itself.
 
+## Request validation
+
+The [validation derive](../vena/derive_validation.blood) generates pure field checks using Blood's struct metadata. Handlers opt in explicitly after the generated HTTP adapter decodes the request. This gives the application a place to add cross-field rules before returning one 422 problem. The [runtime](../vena/validation.blood) also works without HTTP through the `Errors.items` collection. See [validation](validation.md) for the distinction between decoding errors and rule failures.
+
 ## Response rules
 
 - Responses below 400 pass through unchanged, including 204 and redirects.
@@ -67,4 +71,4 @@ Use a separate nested `provide` scope for each additional middleware implementat
 
 Keep `Service.App`, `Service.Policy` and `Service.contract()` from the same service. Guard indexes the contract by zero-based route ID and checks the method and template. A missing row or mismatch returns 500. A different contract with the same method and template but changed access flags can still pass these checks. The inventory includes public versus protected access, method, template, operation and status. Review exact scope names in source and exercise the permissions in tests.
 
-Run `sh scripts/check.sh` with Blood 0.0.22 available. The [negative checks](../scripts/check-access.sh) compile isolated workspaces and verify specific diagnostics. The [CI workflow](../.github/workflows/ci.yml) runs the same command on Ubuntu. When upgrading Blood, recheck route ordering, generated layers, HEAD behavior, negative diagnostics and the live demo before changing the pinned versions.
+Run `sh scripts/check.sh` with Blood 0.0.22 available. The [negative checks](../scripts/check-declarations.sh) compile isolated workspaces and verify specific diagnostics. The [CI workflow](../.github/workflows/ci.yml) runs the same command on Ubuntu. When upgrading Blood, recheck route ordering, generated layers, HEAD behavior, negative diagnostics and the live demo before changing the pinned versions.

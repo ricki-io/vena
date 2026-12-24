@@ -1,0 +1,57 @@
+namespace vena
+
+/// A stable code for clients and a human-readable explanation. No submitted value.
+@derive(std.Json, Eq, Show)
+pub struct FieldError {
+    pub field: str,
+    pub code: str,
+    pub message: str,
+}
+
+@derive(std.Json)
+pub struct ValidationProblem {
+    @std.Json(flatten: true)
+    pub problem: http.ProblemDetails,
+    pub errors: Vec<FieldError>,
+}
+
+pub struct Errors {
+    pub items: Vec<FieldError> = [],
+}
+
+/// Add a custom rule failure. The caller supplies the wire name and a safe message.
+pub fn Errors.add(mut errors: Errors, field: str, code: str, message: str) {
+    errors.items.push(FieldError { field: field.clone(), code: code.clone(), message: message.clone() })
+}
+
+/// Run the rules without HTTP so callers can inspect or extend the result.
+pub fn errors<T: Validate>(value: T) -> Errors {
+    let result = Errors {}
+    Validate.collect<T>(value, mut result)
+    result
+}
+
+/// Pass all failures through Blood's generated handler in one 422 response.
+pub fn Errors.finish(move errors: Errors) fails { http.Answered } {
+    if errors.items.len() == 0 { return }
+    let body = ValidationProblem {
+        problem: http.ProblemDetails { status: .Some(422), title: "Validation failed" },
+        errors: move errors.items,
+    }
+    fail http.Answered { answer: http.Response.problem_json(422, body) }
+}
+
+pub fn validate<T: Validate>(value: T) fails { http.Answered } {
+    errors(value).finish()?
+}
+
+/// Count Unicode scalars, including whitespace. A blank required field gets one error.
+pub fn check_text(mut errors: Errors, field: str, value: str, required: bool, min_len: u64, max_len: u64) {
+    if required && value.trim().len() == 0 {
+        errors.add(field, "required", "Must not be blank.")
+        return
+    }
+    let count = std.text.char_count(value)
+    if count < min_len { errors.add(field, "min_len", "Minimum length is $min_len.") }
+    if count > max_len { errors.add(field, "max_len", "Maximum length is $max_len.") }
+}

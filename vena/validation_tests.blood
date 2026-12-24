@@ -1,0 +1,105 @@
+namespace vena
+
+@derive(vena.Validate)
+priv struct Input {
+    @vena.Validate(required: true, min_len: 2, max_len: 4)
+    name: str,
+    @vena.Validate(min: 1, max: 100)
+    percent: u8,
+}
+
+test "all field errors are collected in declaration order" {
+    let report = errors(Input { name: " ", percent: 101 })
+    assert report.items.len() == 2
+    assert report.items[0].code == "required"
+    assert report.items[1].code == "max"
+}
+
+@derive(std.Json, vena.Validate)
+priv struct OptionalInput {
+    @vena.Validate(required: true)
+    flag: Option<bool>,
+    @vena.Validate(min_len: 2)
+    label: Option<str>,
+    @vena.Validate(required: true, min: 0, max: 25)
+    count: Option<u16>,
+}
+
+test "optional fields skip absent values unless required and accept false or zero" {
+    let absent = errors(std.json.decode<OptionalInput>("{}")?)
+    assert absent.items.len() == 2
+    assert absent.items[0].field == "flag"
+    assert absent.items[1].field == "count"
+    validate(OptionalInput { flag: .Some(false), label: .None, count: .Some(0) })?
+    let invalid = errors(OptionalInput { flag: .Some(false), label: .Some("a"), count: .Some(26) })
+    assert invalid.items.len() == 2
+    assert invalid.items[0].code == "min_len"
+    assert invalid.items[1].code == "max"
+}
+
+test "text lengths count Unicode scalars and include the endpoints" {
+    validate(Input { name: "字🚀", percent: 1 })?
+    validate(Input { name: "βeta", percent: 100 })?
+    let short = errors(Input { name: "🚀", percent: 0 })
+    assert short.items.len() == 2 && short.items[0].code == "min_len"
+    assert short.items[1].code == "min"
+    let long = errors(Input { name: "ABCDE", percent: 100 })
+    assert long.items.len() == 1 && long.items[0].code == "max_len"
+}
+
+@derive(Copy, vena.Validate)
+priv struct Bounds {
+    @vena.Validate(min: -10, max: 10, name: "changeInPrice")
+    delta: i32,
+    @vena.Validate(max: 200)
+    total: u64,
+    @vena.Validate(min: 0)
+    count: i64,
+}
+
+test "integer comparisons preserve signed values and full-width unsigned inputs" {
+    validate(Bounds { delta: -10, total: 200, count: 0 })?
+    let result = errors(Bounds { delta: -11, total: std.u64.MAX, count: std.i64.MIN })
+    assert result.items.len() == 3
+    assert result.items[0].field == "changeInPrice"
+    assert result.items[0].code == "min" && result.items[0].message == "Must be at least -10."
+    assert result.items[1].code == "max" && result.items[2].code == "min"
+}
+
+test "a custom rule can be used without a derive and keeps errors in order" {
+    let report = Errors {}
+    report.add("email", "reserved", "This address is reserved.")
+    report.add("email", "inactive", "This address is inactive.")
+    try {
+        report.finish()?
+        assert false
+    } catch {
+        http.Answered { answer } => {
+            assert answer.status == 422
+            let detail = std.json.decode_bytes<ValidationProblem>(answer.body.as_bytes())?
+            assert detail.errors.len() == 2
+            assert detail.errors[0].code == "reserved" && detail.errors[1].code == "inactive"
+        }
+    }
+}
+
+test "null and empty optional values stay distinct" {
+    let missing = errors(std.json.decode<OptionalInput>(r#"{"flag":null,"label":null,"count":null}"#)?)
+    assert missing.items.len() == 2 && missing.items[1].code == "required"
+    let blank = errors(OptionalInput { flag: .Some(false), label: .Some(""), count: .Some(0) })
+    assert blank.items.len() == 1 && blank.items[0].code == "min_len"
+}
+
+test "validate short-circuits on invalid input with structured details" {
+    try {
+        validate(Input { name: "ok", percent: 0 })?
+        assert false
+    } catch {
+        http.Answered { answer } => {
+            assert answer.status == 422
+            let detail = std.json.decode_bytes<ValidationProblem>(answer.body.as_bytes())?
+            assert detail.errors.len() == 1
+            assert detail.errors[0].field == "percent" && detail.errors[0].code == "min"
+        }
+    }
+}

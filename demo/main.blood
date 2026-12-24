@@ -6,6 +6,26 @@ pub struct Flag { key: str, enabled: bool }
 @derive(Copy, std.Json)
 pub struct Change { enabled: bool }
 
+@derive(std.Json, vena.Validate)
+pub struct Rollout {
+    @vena.Validate(required: true, min_len: 2, max_len: 40)
+    audience: str = "",
+    @vena.Validate(required: true, min: 1, max: 100)
+    percent: Option<i64>,
+    confirmed: bool = false,
+}
+
+@derive(std.Json)
+pub struct Preview { key: str, audience: str, percent: i64 }
+
+// Cross-field rules can add issues to the same report as the generated checks.
+fn check_confirmation(plan: Rollout, mut issues: vena.Errors) {
+    let percent = plan.percent ?? return
+    if percent > 50 && percent <= 100 && !plan.confirmed {
+        issues.add("confirmed", "confirmation_required", "Confirm rollouts above 50%.")
+    }
+}
+
 @derive(http.Api, vena.Access)
 @http.api(prefix: "/v1", summary: "Feature flags")
 pub service Flags {
@@ -23,6 +43,12 @@ pub service Flags {
     @http.get(path: "/flags/{key}/history")
     @vena.auth(scope: "flags.history")
     fn history(key: str) -> Vec<Flag> fails { std.NotFound }
+
+    /// Check a proposed rollout without changing the flag.
+    @http.post(path: "/flags/{key}/preview")
+    @http.body(plan)
+    @vena.auth(scope: "flags.write")
+    fn preview(key: str, plan: Rollout) -> Preview fails { std.NotFound, http.Answered }
 }
 
 // Deliberately fake credentials for local experiments only.
@@ -51,6 +77,14 @@ layer Memory: Flags {
             if entries[entries.len() - 1] != flag { entries.push(flag.clone()) }
             flag
         })
+    }
+
+    fn preview(key: str, plan: Rollout) -> Preview fails { std.NotFound, http.Answered } {
+        let issues = vena.errors(plan)
+        check_confirmation(plan, mut issues)
+        issues.finish()?
+        if key != "beta" { fail std.NotFound {} }
+        Preview { key: key.clone(), audience: plan.audience.clone(), percent: plan.percent ?? 0 }
     }
 
     fn history(key: str) -> Vec<Flag> fails { std.NotFound } {

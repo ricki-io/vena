@@ -1,0 +1,137 @@
+namespace vena
+
+/// Only explicitly supplied attributes become rules, including zero-valued bounds.
+pub struct ValidationAttrs {
+    pub required: bool = false,
+    pub min_len: i64 = 0,
+    pub max_len: i64 = 0,
+    pub min: i64 = 0,
+    pub max: i64 = 0,
+    pub name: str = "",
+}
+
+/// Generate pure field checks in declaration order. Call vena.validate or vena.errors to run them.
+@deriver(derive_validation, attrs: ValidationAttrs, uses: [check_text, Errors.add])
+pub trait Validate {
+    fn collect(value: Self, mut errors: Errors)
+}
+
+priv fn emit_text(mut b: std.meta.Builder, helper: std.meta.Def, f: std.meta.Field,
+    key: std.meta.Expr, value: std.meta.Expr, out: std.meta.Expr) -> std.meta.Expr fails { std.meta.Refused } {
+    let required = std.meta.attr_bool(f.attrs, "required")?
+    let low = std.meta.attr_int(f.attrs, "min_len", 0)?
+    let high = std.meta.attr_int(f.attrs, "max_len", std.i64.MAX)?
+    if low < 0 || high < 0 || low > high || (required && high == 0) {
+        fail invalid(f.name, "invalid string length bounds")
+    }
+    let req = std.meta.bool_lit(mut b, required)
+    let min_len = std.meta.u64_lit(mut b, low.to_u64())
+    let max_len = std.meta.u64_lit(mut b, high.to_u64())
+    std.meta.fn_call(mut b, helper, [
+        std.meta.inout_arg(out), std.meta.read_arg(key), std.meta.read_arg(value),
+        std.meta.read_arg(req), std.meta.read_arg(min_len), std.meta.read_arg(max_len),
+    ])
+}
+
+/// Compare in the field's own integer type. Never cast user input to a smaller type.
+priv fn emit_bound(mut b: std.meta.Builder, add: std.meta.Def, key: std.meta.Expr,
+    value: std.meta.Expr, out: std.meta.Expr, is_min: bool, limit: i64) -> std.meta.Expr {
+    let bound = std.meta.push_expr(mut b, .Int { value: limit })
+    let op: std.meta.BinOp = if is_min { .Lt } else { .Gt }
+    let condition = std.meta.bin(mut b, op, value, bound)
+    let code = std.meta.str_lit(mut b, if is_min { "min" } else { "max" })
+    let message = std.meta.str_lit(mut b, if is_min { "Must be at least $limit." } else { "Must be at most $limit." })
+    let issue = std.meta.fn_call(mut b, add, [
+        std.meta.inout_arg(out), std.meta.read_arg(key), std.meta.read_arg(code), std.meta.read_arg(message),
+    ])
+    let noop = std.meta.unit(mut b)
+    std.meta.if_expr(mut b, condition, issue, noop)
+}
+
+priv fn validation_plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused } {
+    let info = std.meta.def_info(s, s.target)
+    let std.meta.DefShape.Struct { linear: false, fields } = info.shape else {
+        fail invalid("", "vena.Validate requires a non-linear struct")
+    }
+    if std.meta.def_attrs(s, s.target).len() > 0 {
+        fail invalid("", "place validation rules on fields")
+    }
+    let text = std.meta.declared_use(s, "vena.check_text")?
+    let add = std.meta.declared_use(s, "vena.Errors.add")?
+    let b = std.meta.builder(s)
+    let input = std.meta.param(mut b, 0)
+    let out = std.meta.param(mut b, 1)
+    let checks: Vec<std.meta.Expr> = []
+    let names = Set.new<str>()
+    for f in fields {
+        if f.attrs.len() == 0 { continue }
+        let name = std.meta.attr_str(f.attrs, "name", f.name)?
+        if name.trim().len() == 0 || !names.insert(name.clone()) {
+            fail invalid(f.name, "validation field names must be nonempty and unique")
+        }
+        let key = std.meta.str_lit(mut b, name)
+        let field = std.meta.field_expr(mut b, input, f.name)
+        let inner = std.meta.instance_item(s, f.ty, "std.Option")
+        let ty = inner ?? f.ty
+        let value = if inner is .Some(_) { std.meta.local(mut b, "present") } else { field }
+        let rules: Vec<std.meta.Expr> = []
+        let required = std.meta.attr_bool(f.attrs, "required")?
+        let has_min = std.meta.has_attr(f.attrs, "min")?
+        let has_max = std.meta.has_attr(f.attrs, "max")?
+        let has_text = (required && s.types[ty.id] is .Str) || std.meta.has_attr(f.attrs, "min_len")?
+            || std.meta.has_attr(f.attrs, "max_len")?
+        if has_text {
+            if !(s.types[ty.id] is .Str) { fail invalid(f.name, "text rules require str") }
+            rules.push(emit_text(mut b, text, f, key, value, out)?)
+        }
+        if has_min || has_max {
+            let std.meta.TyNode.Scalar { kind } = s.types[ty.id] else {
+                fail invalid(f.name, "min and max require an integer")
+            }
+            match kind {
+                .I8 | .I16 | .I32 | .I64 | .U8 | .U16 | .U32 | .U64 => ()
+                _ => fail invalid(f.name, "min and max require an integer")
+            }
+            let low = std.meta.attr_int(f.attrs, "min", std.i64.MIN)?
+            let high = std.meta.attr_int(f.attrs, "max", std.i64.MAX)?
+            if low > high { fail invalid(f.name, "min cannot exceed max") }
+            if has_min { rules.push(emit_bound(mut b, add, key, value, out, true, low)) }
+            if has_max { rules.push(emit_bound(mut b, add, key, value, out, false, high)) }
+        }
+        if required && inner is .None && !has_text {
+            fail invalid(f.name, "required needs str or Option")
+        }
+        if !required && rules.len() == 0 { fail invalid(f.name, "expected a validation rule") }
+        let present = std.meta.block_stmts(mut b, rules)
+        if inner is .Some(_) {
+            let std.meta.TyNode.Named { def, .. } = s.types[f.ty.id] else {
+                fail invalid(f.name, "expected an Option")
+            }
+            let missing = if required {
+                let code = std.meta.str_lit(mut b, "required")
+                let message = std.meta.str_lit(mut b, "This field is required.")
+                std.meta.fn_call(mut b, add, [
+                    std.meta.inout_arg(out), std.meta.read_arg(key), std.meta.read_arg(code), std.meta.read_arg(message),
+                ])
+            } else { std.meta.unit(mut b) }
+            let bind = std.meta.bind_pat(mut b, "present")
+            let some = std.meta.push_pat(mut b, .Variant {
+                ty: def, variant: "Some", fields: [std.meta.PatField { name: "0", pat: bind }],
+            })
+            let other = std.meta.wild_pat(mut b)
+            let yes = std.meta.arm(mut b, some, present)
+            let no = std.meta.arm(mut b, other, missing)
+            checks.push(std.meta.match_expr(mut b, field, [yes, no]))
+        } else {
+            checks.push(present)
+        }
+    }
+    let body = std.meta.block_stmts(mut b, checks)
+    std.meta.emit(b, [std.meta.ImplFn { name: "collect", overflow: .Default, body }])
+}
+
+pub fn derive_validation(s: std.meta.Schema) -> std.meta.DerivePlan {
+    try { validation_plan(s)? } catch {
+        std.meta.Refused { field, reason } => .Refuse { field, reason }
+    }
+}
