@@ -1,8 +1,7 @@
 (() => {
   const canvas = document.querySelector('#ribbon');
   const ctx = canvas.getContext('2d');
-  const controls = document.querySelector('.orbit');
-  const reset = controls.querySelector('.reset');
+  const control = canvas.closest('button');
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   const pi = Math.PI;
   const mix = (a,b,t) => a + (b-a)*t;
@@ -167,62 +166,91 @@
     ctx.putImageData(image,0,0);
   }
 
-  let drag=null, frame=0, targetYaw=0, targetPitch=0;
-  function render() {
+  const revolutionMs=24000;
+  let drag=null, moved=false, frame=0, targetYaw=0, targetPitch=0;
+  let spinning=false, inView=false, lastSpin=null, motionPreference;
+  function render(now) {
     frame=0;
+    // Some browsers update the media query before dispatching its change event.
+    if (reduced.matches!==motionPreference) syncMotion();
     const turning=!drag && !reduced.matches &&
       Math.hypot(targetYaw-yaw,targetPitch-pitch)>0.002;
+    const auto=spinning && !drag && !turning;
+    if (auto && lastSpin!==null) {
+      // Cap the software renderer near 30 fps, independent of display refresh.
+      const elapsed=now-lastSpin;
+      if (elapsed<31) return requestDraw();
+      targetYaw+=2*pi*Math.min(elapsed,100)/revolutionMs;
+    }
+    lastSpin=auto ? now : null;
     const amount=turning ? 0.26 : 1;
     yaw=mix(yaw,targetYaw,amount);
     pitch=mix(pitch,targetPitch,amount);
-    draw(turning || !!drag);
-    if (turning) requestDraw();
+    draw(auto || turning || !!drag);
+    if (auto || turning) requestDraw();
   }
   function requestDraw() {
-    if (!frame) frame=requestAnimationFrame(render);
+    if (!frame && inView && !document.hidden) frame=requestAnimationFrame(render);
+  }
+  function syncVisibility() {
+    cancelAnimationFrame(frame);
+    frame=0;
+    lastSpin=null;
+    requestDraw();
+  }
+  function setSpinning(enabled) {
+    spinning=enabled;
+    control.setAttribute('aria-pressed',String(enabled));
+    lastSpin=null;
+    requestDraw();
+  }
+  function syncMotion() {
+    motionPreference=reduced.matches;
+    setSpinning(!motionPreference);
   }
   function rotate(x,y) {
     targetYaw=x;
     targetPitch=clamp(y,-pi*0.42,pi*0.42);
-    const home=Math.abs(Math.sin(x/2))<0.0001 && Math.abs(y)<0.0001;
-    if (home && document.activeElement===reset) canvas.focus({preventScroll:true});
-    reset.hidden=home;
-    controls.querySelector('span').hidden=!home;
     requestDraw();
   }
   function restore() {
+    setSpinning(false);
     rotate(2*pi*Math.round(yaw/(2*pi)),0);
   }
-  canvas.addEventListener('pointerdown',event=>{
+  control.addEventListener('pointerdown',event=>{
     if (drag || !event.isPrimary || event.button!==0) return;
-    canvas.setPointerCapture(event.pointerId);
+    control.setPointerCapture(event.pointerId);
+    moved=false;
+    lastSpin=null;
     drag={id:event.pointerId,x:event.clientX,y:event.clientY,yaw,pitch,
       horizontal:event.pointerType!=='touch'};
   });
-  canvas.addEventListener('pointermove',event=>{
+  control.addEventListener('pointermove',event=>{
     if (!drag || event.pointerId!==drag.id) return;
     const dx=event.clientX-drag.x, dy=event.clientY-drag.y;
+    if (!moved && Math.hypot(dx,dy)<5) return;
     // Let the browser claim a vertical swipe before moving the model.
     if (!drag.horizontal && Math.abs(dx)<Math.max(6,Math.abs(dy))) return;
+    moved=true;
     drag.horizontal=true;
     const scale=2*pi/canvas.clientWidth;
     rotate(drag.yaw+dx*scale,drag.pitch-dy*scale);
   });
-  canvas.addEventListener('pointercancel',event=>{
+  control.addEventListener('pointercancel',event=>{
     if (drag && event.pointerId===drag.id) rotate(drag.yaw,drag.pitch);
   });
-  canvas.addEventListener('lostpointercapture',event=>{
+  control.addEventListener('lostpointercapture',event=>{
     if (drag && event.pointerId===drag.id) {
       drag=null;
       requestDraw();
     }
   });
-  canvas.addEventListener('dblclick',restore);
+  control.addEventListener('click',event=>{
+    if (!moved || event.detail===0) setSpinning(!spinning);
+  });
+  control.addEventListener('dblclick',restore);
   const step=pi/6;
-  controls.querySelector('.left').onclick=()=>rotate(targetYaw-step,targetPitch);
-  controls.querySelector('.right').onclick=()=>rotate(targetYaw+step,targetPitch);
-  reset.onclick=restore;
-  canvas.addEventListener('keydown',event=>{
+  control.addEventListener('keydown',event=>{
     if (event.altKey || event.ctrlKey || event.metaKey) return;
     switch (event.key) {
       case 'ArrowLeft': rotate(targetYaw-step,targetPitch); break;
@@ -234,6 +262,12 @@
     }
     event.preventDefault();
   });
+  syncMotion();
+  reduced.addEventListener('change',syncMotion);
+  document.addEventListener('visibilitychange',syncVisibility);
+  new IntersectionObserver(([entry])=>{
+    inView=entry.isIntersecting;
+    syncVisibility();
+  }).observe(canvas);
   new ResizeObserver(requestDraw).observe(canvas);
-  requestDraw();
 })();
